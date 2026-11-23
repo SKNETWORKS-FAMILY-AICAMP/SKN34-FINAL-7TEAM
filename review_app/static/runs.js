@@ -20,6 +20,14 @@ function state(s,names) {
   const cart=s.cart.map(r=>(names[r.id]??r.id)+' × '+r.quantity+(r.options.length?' ('+r.options.join(', ')+')':'')).join(', ');
   return [terms[s.phase]??s.phase,s.category,s.dining,cart||'빈 장바구니',s.pending?'질문 · '+(terms[s.pending]??s.pending):''].filter(Boolean).join(' / ');
 }
+function cost(rows) {
+  if (!rows.length) return '—';
+  const amounts = rows.filter(r=>r.nanodollars != null);
+  if (!amounts.length) return '단가 미등록';
+  const usd = amounts.reduce((sum,r)=>sum+r.nanodollars,0)/1e9;
+  const won = (usd*1400).toLocaleString('ko-KR',{maximumFractionDigits:2});
+  return won+'원 ($'+usd.toFixed(6)+')'+(rows.some(r=>r.unpriced)?' · 일부 미산정':'');
+}
 function showDetail() {
   const root=el('detail');root.replaceChildren();
   const r=data.runs.find(x=>x.id===selected);
@@ -34,7 +42,9 @@ function showDetail() {
   if(d.message)field(dl,'손님에게 한 안내',d.message);
   field(dl,'자동 평가',[r.status,d.mismatch?.length?'불일치 · '+d.mismatch.map(k=>terms[k]??k).join(', '):'',d.reason,d.error].filter(Boolean).join('\n'));
   const receipts=data.usage.filter(x=>x.run_id===r.id);
-  field(dl,'GPT 토큰',receipts.map(t=>terms[t.role]+' · 입력 '+t.input+' / 출력 '+t.output+' / 합계 '+t.total).join('\n')||'수신된 사용 기록 없음');
+  field(dl,'실행 예상 비용',cost(receipts));
+  if(receipts.some(r=>r.cache_unknown))field(dl,'산정 기준','캐시 기록이 없는 호출은 일반 입력 단가로 추산합니다. 이전 기록은 GPT-4.1 mini 기준입니다.');
+  field(dl,'역할별 비용과 토큰',receipts.map(t=>terms[t.role]+' · '+cost([t])+' · 입력 '+t.input+' / 출력 '+t.output+' / 합계 '+t.total).join('\n')||'수신된 사용 기록 없음');
   if(r.parent){const previous=data.runs.find(x=>x.id===r.parent);if(previous)field(dl,'재실행 비교',previous.status+' → '+r.status+'\n이전 결과 · '+state(previous.detail.after,previous.detail.names??{}));}
   if(r.approved_example)field(dl,'승인한 정답',state(JSON.parse(r.approved_example).expected,names));
   if(r.approved_kind)field(dl,'승인 결과',r.model_id?'의도 모델 #'+r.model_id+' · 정답 사례 저장':'대화 평가용 정답 사례 저장');
@@ -53,7 +63,7 @@ function showDetail() {
 function draw(){
   const completed=data.runs.filter(r=>['통과','실패','검토'].includes(r.status));
   const passed=completed.filter(r=>r.status==='통과').length;
-  const values=[['실행',data.runs.length+'건'],['통과율',completed.length?Math.round(100*passed/completed.length)+'%':'—'],['실패 / 검토', ['실패','검토'].map(k=>completed.filter(r=>r.status===k).length).join(' / ')],['기록된 GPT 토큰',data.usage.reduce((a,b)=>a+b.total,0).toLocaleString()]];
+  const values=[['실행',data.runs.length+'건'],['통과율',completed.length?Math.round(100*passed/completed.length)+'%':'—'],['실패 / 검토', ['실패','검토'].map(k=>completed.filter(r=>r.status===k).length).join(' / ')],['누적 예상 비용',cost(data.usage)],['기록된 GPT 토큰',data.usage.reduce((a,b)=>a+b.total,0).toLocaleString()]];
   el('metrics').replaceChildren(...values.map(([k,v])=>{const n=node('div',k);n.append(node('strong',v));return n;}));
   const priority={실패:0,검토:1,오류:2};
   const list=data.runs.filter(r=>el('filter').value==='전체'||r.status===el('filter').value).sort((a,b)=>(priority[a.status]??3)-(priority[b.status]??3));

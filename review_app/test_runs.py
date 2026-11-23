@@ -56,6 +56,20 @@ class OrderRunTest(unittest.TestCase):
             review.execute(review.Execution(id=uuid4(),parent=rid,kind="quantity"))
             self.assertEqual(review.dashboard()["runs"][0]["status"],"통과")
 
+    def test_pricing_cached_legacy_and_unknown(self):
+        rid = str(uuid4())
+        with closing(review.db()) as con, con:
+            con.execute("INSERT INTO review_gpt_usage(response_id,run_id,role,input_tokens,output_tokens,total_tokens) VALUES (?,?,?,?,?,?)",
+                        ("legacy",rid,"supervisor",100,5,105))
+        for model in ("gpt-4.1-mini-2025-04-14","another-model"):
+            review.meter(rid,"action_generator",{"id":model,"model":model,"usage":{
+                "input_tokens":100,"output_tokens":10,"total_tokens":110,"input_tokens_details":{"cached_tokens":80}}})
+        roles = {r["role"]:r for r in review.dashboard()["usage"]}
+        self.assertEqual(roles["action_generator"]["nanodollars"],32000)
+        self.assertEqual(roles["action_generator"]["unpriced"],1)
+        self.assertEqual(roles["supervisor"]["cache_unknown"],1)
+        self.assertEqual(roles["supervisor"]["nanodollars"],48000)
+
     def test_reserved_text_and_usage_deduplication(self):
         from fastapi import HTTPException
         from probe_intents import CASES

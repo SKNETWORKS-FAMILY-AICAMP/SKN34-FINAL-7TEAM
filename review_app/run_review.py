@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS review_gpt_usage(
  response_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, role TEXT NOT NULL,
  input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, total_tokens INTEGER NOT NULL,
  recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS review_gpt_prices(
+ response_id TEXT PRIMARY KEY, model TEXT NOT NULL, cached_input INTEGER, nanodollars INTEGER);
 CREATE TABLE IF NOT EXISTS run_approvals(
  run_id TEXT PRIMARY KEY, text TEXT NOT NULL, intent TEXT, kind TEXT NOT NULL, feedback TEXT NOT NULL,
  sample_key TEXT UNIQUE NOT NULL, example TEXT NOT NULL, model_id INTEGER);
@@ -62,6 +64,13 @@ class Approval(BaseModel):
     feedback: str = Field(default="", max_length=600)
 
 
+def price_nanodollars(model, inputs, outputs, cached):
+    # Standard text rates for gpt-4.1-mini: $0.40 / $0.10 cached / $1.60 output per million.
+    if model not in ("gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"):
+        return None
+    return (inputs - (cached or 0)) * 400 + (cached or 0) * 100 + outputs * 1600
+
+
 def meter(run_id, role, document):
     usage = document.get("usage")
     if not isinstance(usage, dict) or not document.get("id"):
@@ -70,9 +79,16 @@ def meter(run_id, role, document):
     if not all(type(n) is int and n >= 0 for n in numbers):
         raise ValueError("GPT 토큰 기록이 불완전합니다.")
     with closing(db()) as con, con:
-        con.execute("""INSERT OR IGNORE INTO review_gpt_usage
+        inserted = con.execute("""INSERT OR IGNORE INTO review_gpt_usage
             (response_id,run_id,role,input_tokens,output_tokens,total_tokens) VALUES (?,?,?,?,?,?)""",
                     (document["id"], run_id, role, *numbers))
+        if inserted.rowcount:
+            model = document.get("model") or os.environ.get("CAIFE_OPENAI_ORDER_MODEL", "gpt-4.1-mini")
+            cached = (usage.get("input_tokens_details") or {}).get("cached_tokens")
+            if type(cached) is not int or not 0 <= cached <= numbers[0]:
+                cached = None
+            cost = price_nanodollars(model, numbers[0], numbers[1], cached)
+            con.execute("INSERT INTO review_gpt_prices VALUES (?,?,?,?)", (document["id"],model,cached,cost))
 
 
 def agent(run_id, role, instructions, payload, fields):
@@ -114,7 +130,11 @@ def dashboard():
         runs = [saved(r) for r in con.execute("""SELECT r.*,a.feedback,a.example AS approved_example,a.kind AS approved_kind,a.model_id
           FROM kiosk_runs r LEFT JOIN run_approvals a ON a.run_id=r.id ORDER BY r.rowid DESC""")]
         tokens = [dict(r) for r in con.execute("""SELECT run_id,role,SUM(input_tokens) AS input,
-            SUM(output_tokens) AS output,SUM(total_tokens) AS total FROM review_gpt_usage GROUP BY run_id,role""")]
+            SUM(CASE WHEN p.response_id IS NULL THEN input_tokens*400 + output_tokens*1600
+                ELSE p.nanodollars END) AS nanodollars,
+            SUM(CASE WHEN p.response_id IS NOT NULL AND p.nanodollars IS NULL THEN 1 ELSE 0 END) AS unpriced,
+            SUM(CASE WHEN p.cached_input IS NULL THEN 1 ELSE 0 END) AS cache_unknown,
+            SUM(output_tokens) AS output,SUM(total_tokens) AS total FROM review_gpt_usage LEFT JOIN review_gpt_prices p USING(response_id) GROUP BY run_id,role""")]
         model = con.execute("SELECT id,report FROM run_models ORDER BY id DESC LIMIT 1").fetchone()
     return {"cases": {k: {"title":v[0], "example":v[1]} for k,v in CASES.items()}, "runs":runs,
             "usage":tokens, "model": {"id":model["id"], **json.loads(model["report"])} if model else None}
