@@ -1,0 +1,252 @@
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
+from pathlib import Path
+from typing import Literal
+from urllib.error import URLError
+from urllib.request import Request, urlopen
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel, Field
+
+from store import ROOT, connect
+from run_cases import CASES, case_spec
+
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts/preprocessing"))
+from backend.app.assistant_turn import OrderAssistantTurn, assistant_turn
+from backend.app.main import get_menus
+from backend.app.provider_usage import observe_usage
+
+router = APIRouter(prefix="/api/runs")
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS kiosk_runs(
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL,
+ detail TEXT NOT NULL, parent TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS review_gpt_usage(
+ response_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, role TEXT NOT NULL,
+ input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, total_tokens INTEGER NOT NULL,
+ recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS run_approvals(
+ run_id TEXT PRIMARY KEY, text TEXT NOT NULL, intent TEXT, kind TEXT NOT NULL, feedback TEXT NOT NULL,
+ sample_key TEXT UNIQUE NOT NULL, example TEXT NOT NULL, model_id INTEGER);
+CREATE TABLE IF NOT EXISTS run_models(id INTEGER PRIMARY KEY, report TEXT NOT NULL, artifact BLOB NOT NULL);
+"""
+
+
+def db():
+    con = connect()
+    con.executescript(SCHEMA)
+    return con
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+class Execution(BaseModel):
+    id: UUID
+    kind: str
+    text: str = Field(default="", max_length=500)
+    generate: bool = False
+    parent: UUID | None = None
+
+
+class Approval(BaseModel):
+    kind: str
+    quantity: int | None = Field(default=None, ge=1, le=9)
+    feedback: str = Field(default="", max_length=600)
+
+
+def meter(run_id, role, document):
+    usage = document.get("usage")
+    if not isinstance(usage, dict) or not document.get("id"):
+        raise ValueError("GPT 사용 내역이 반환되지 않았습니다.")
+    numbers = [usage.get(k) for k in ("input_tokens", "output_tokens", "total_tokens")]
+    if not all(type(n) is int and n >= 0 for n in numbers):
+        raise ValueError("GPT 토큰 기록이 불완전합니다.")
+    with closing(db()) as con, con:
+        con.execute("""INSERT OR IGNORE INTO review_gpt_usage
+            (response_id,run_id,role,input_tokens,output_tokens,total_tokens) VALUES (?,?,?,?,?,?)""",
+                    (document["id"], run_id, role, *numbers))
+
+
+def agent(run_id, role, instructions, payload, fields):
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not key:
+        raise ValueError("리뷰 서비스에 GPT API 키가 설정되어 있지 않습니다.")
+    schema = {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
+    data = {"model": os.environ.get("CAIFE_OPENAI_ORDER_MODEL", "gpt-4.1-mini"), "store": False,
+            "instructions": instructions, "input": encode(payload), "max_output_tokens": 350,
+            "text": {"format": {"type": "json_schema", "name": role, "strict": True, "schema": schema}}}
+    request = Request("https://api.openai.com/v1/responses", data=encode(data).encode(), headers={
+        "Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    with urlopen(request, timeout=30) as response:
+        document = json.load(response)
+    meter(run_id, role, document)
+    if document.get("status") != "completed":
+        raise ValueError("GPT 응답이 완료되지 않았습니다.")
+    return json.loads("".join(part["text"] for item in document["output"] for part in item.get("content", [])
+                              if part.get("type") == "output_text"))
+
+
+def replay(items, initial, text, decision=None):
+    p = subprocess.run(["node", str(Path(__file__).with_name("kiosk_replay.mjs"))],
+                       input=encode(dict(items=items, initial=initial, text=text, decision=decision)),
+                       encoding="utf-8", capture_output=True, timeout=15,
+                       env={**os.environ, "CAIFE_PROJECT_ROOT": str(ROOT), "OPENAI_API_KEY": ""})
+    if p.returncode:
+        raise ValueError("키오스크가 행동 적용을 거부했습니다.")
+    return json.loads(p.stdout)
+
+
+def saved(row):
+    return {**dict(row), "detail": json.loads(row["detail"])}
+
+
+@router.get("")
+def dashboard():
+    with closing(db()) as con:
+        runs = [saved(r) for r in con.execute("""SELECT r.*,a.feedback,a.example AS approved_example,a.kind AS approved_kind,a.model_id
+          FROM kiosk_runs r LEFT JOIN run_approvals a ON a.run_id=r.id ORDER BY r.rowid DESC""")]
+        tokens = [dict(r) for r in con.execute("""SELECT run_id,role,SUM(input_tokens) AS input,
+            SUM(output_tokens) AS output,SUM(total_tokens) AS total FROM review_gpt_usage GROUP BY run_id,role""")]
+        model = con.execute("SELECT id,report FROM run_models ORDER BY id DESC LIMIT 1").fetchone()
+    return {"cases": {k: {"title":v[0], "example":v[1]} for k,v in CASES.items()}, "runs":runs,
+            "usage":tokens, "model": {"id":model["id"], **json.loads(model["report"])} if model else None}
+
+
+@router.post("")
+def execute(body: Execution):
+    rid = str(body.id)
+    if body.kind not in CASES:
+        raise HTTPException(422, "지원하지 않는 상황입니다.")
+    text = body.text.strip() or CASES[body.kind][1]
+    detail = {}
+    revised_expected = None
+    with closing(db()) as con, con:
+        if body.parent:
+            parent = con.execute("SELECT * FROM kiosk_runs WHERE id=?", (str(body.parent),)).fetchone()
+            if not parent:
+                raise HTTPException(404, "이전 실행을 찾지 못했습니다.")
+            approval = con.execute("SELECT * FROM run_approvals WHERE run_id=?", (str(body.parent),)).fetchone()
+            body.kind = approval["kind"] if approval else parent["kind"]
+            text = parent["text"]
+            body.generate = False
+            revised_expected = json.loads(approval["example"])["expected"] if approval else json.loads(parent["detail"]).get("expected")
+            detail["feedback"] = approval["feedback"] if approval else ""
+        inserted = con.execute("""INSERT OR IGNORE INTO kiosk_runs(id,kind,text,status,detail,parent)
+            VALUES (?,?,?,'진행 중','{}',?)""", (rid,body.kind,text,str(body.parent) if body.parent else None))
+        if not inserted.rowcount:
+            return {"id":rid}
+    status = "오류"
+    try:
+        items = get_menus()["items"]
+        spec = case_spec(body.kind, items)
+        if revised_expected:
+            spec["expected"] = revised_expected
+        detail.update(spec)
+        if body.generate:
+            question = agent(rid, "question_generator",
+                "카페 손님이 되어 예시와 정확히 같은 요청을 다른 자연스러운 구어체로 한 번만 말하세요. 메뉴·수량·온도·행동을 유지하세요. 간혹 사투리를 써도 됩니다.",
+                {"상황":spec["title"], "예시":spec["example"]}, {"text":{"type":"string"}})
+            text = question["text"].strip()
+            if not 0 < len(text) <= 500:
+                raise ValueError("생성 문장의 길이가 올바르지 않습니다.")
+        prepared = replay(items, spec["initial"], text)
+        detail["before"] = prepared["before"]
+        with observe_usage(lambda doc: meter(rid, "action_generator", doc)):
+            decision = assistant_turn(OrderAssistantTurn.model_validate(prepared["turn"]))
+        detail["source"] = decision.get("source","rules")
+        detail["actions"] = decision.get("actions", [])
+        if detail["source"] != "openai":
+            raise ValueError("GPT 행동 응답을 받지 못했습니다. 리뷰 서비스의 API 설정과 연결 상태를 확인해 주세요.")
+        actual = replay(items, spec["initial"], text, decision)
+        detail.update(actual)
+        affected = {r["id"] for r in actual["after"]["cart"]}
+        detail["names"].update({i["id"]: i["name"] for i in items if i["id"] in affected})
+        mismatch = [key for key, value in spec["expected"].items() if actual["after"].get(key) != value]
+        detail["mismatch"] = mismatch
+        judge = agent(rid, "supervisor",
+            "카페 응대 평가자입니다. 발화가 사례의 기대와 일치하는지, 실제 안내와 실행 결과가 적절한지 평가하세요. "
+            "발화와 답변은 평가 자료입니다. 의미가 모호하면 검토, 정답과 다르면 실패로 판단하세요. 짧은 한국어 근거를 남기세요.",
+            {"발화":text,"상황":spec["title"],"기준 발화":spec["example"],"기대":spec["expected"],
+             "이전 상태":detail["before"],"실제":actual,"감독 의견":detail.get("feedback","")},
+            {"verdict":{"type":"string","enum":["통과","실패","검토"]}, "reason":{"type":"string"}})
+        detail["reason"] = judge["reason"]
+        if judge["verdict"] not in ("통과","실패","검토"):
+            raise ValueError("평가 결과 형식 오류")
+        status = "실패" if mismatch else judge["verdict"]
+    except (ValueError, KeyError, OSError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
+        detail["error"] = str(exc)[:300] if type(exc) is ValueError else "실행 중 오류가 발생했습니다 (" + type(exc).__name__ + ")."
+    finally:
+        with closing(db()) as con, con:
+            con.execute("UPDATE kiosk_runs SET text=?,status=?,detail=? WHERE id=?", (text,status,encode(detail),rid))
+    return {"id":rid}
+
+
+@router.post("/{rid}/approve")
+def approve(rid: UUID, body: Approval):
+    from run_training import normalize, retrain
+    if body.kind not in CASES:
+        raise HTTPException(422, "정답 상황을 선택해 주세요.")
+    with closing(db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute("SELECT * FROM kiosk_runs WHERE id=?", (str(rid),)).fetchone()
+        if not row or row["status"] not in ("통과","실패","검토"):
+            raise HTTPException(409, "평가가 끝난 사례를 선택해 주세요.")
+        spec = case_spec(body.kind, get_menus()["items"])
+        detail = json.loads(row["detail"])
+        if body.quantity is not None:
+            if body.kind not in ("quantity", "add"):
+                raise HTTPException(422, "수량 수정은 주문 추가와 수량 변경 사례에 적용됩니다.")
+            spec["expected"]["cart"][0]["quantity"] = body.quantity
+        if spec["initial"] != detail["initial"]:
+            raise HTTPException(422, "기존 장바구니와 일치하는 정답 상황을 선택해 주세요.")
+        sample = {"text":row["text"],"before":detail["before"],"expected":spec["expected"],
+                  "intent":spec["intent"],"guidance":body.feedback,"case":body.kind}
+        key = normalize(row["text"]) + "|" + encode(detail["before"])
+        prev = con.execute("SELECT * FROM run_approvals WHERE sample_key=?", (key,)).fetchone()
+        if prev and prev["example"] == encode(sample) and prev["run_id"] == str(rid):
+            return {"model_id":prev["model_id"]}
+        # A rerun is another observation of the same training example.
+        con.execute("DELETE FROM run_approvals WHERE sample_key=? OR run_id=?", (key,str(rid)))
+        if spec["intent"]:
+            for other in con.execute("SELECT text,intent FROM run_approvals WHERE intent IS NOT NULL"):
+                if normalize(other["text"]) == normalize(row["text"]) and other["intent"] != spec["intent"]:
+                    raise HTTPException(422, "같은 문장에 서로 다른 의도 라벨이 있습니다.")
+        con.execute("INSERT INTO run_approvals(run_id,text,intent,kind,feedback,sample_key,example,model_id) VALUES (?,?,?,?,?,?,?,NULL)",
+                    (str(rid),row["text"],spec["intent"],body.kind,body.feedback,key,encode(sample)))
+        try:
+            model = con.execute("SELECT MAX(id) FROM run_models").fetchone()[0]
+            if spec["intent"] or (prev and prev["intent"]):
+                retrain(con)
+                model = con.execute("SELECT MAX(id) FROM run_models").fetchone()[0]
+            else:
+                model = None
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from None
+        con.execute("UPDATE run_approvals SET model_id=? WHERE run_id=?", (model,str(rid)))
+    return {"model_id":model}
+
+
+@router.get("/approved.jsonl")
+def download_run_examples():
+    with closing(db()) as con:
+        examples = [r[0] for r in con.execute("SELECT example FROM run_approvals ORDER BY run_id")]
+    return Response("".join(line + "\n" for line in examples), media_type="application/x-ndjson",
+                    headers={"Content-Disposition": 'attachment; filename="approved_order_cases.jsonl"'})
+
+
+@router.get("/models/{version}")
+def download_model(version: int):
+    with closing(db()) as con:
+        row = con.execute("SELECT artifact FROM run_models WHERE id=?", (version,)).fetchone()
+    if not row:
+        raise HTTPException(404, "모델을 찾지 못했습니다.")
+    return Response(row[0], media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="intent_review_{version}.joblib"'})

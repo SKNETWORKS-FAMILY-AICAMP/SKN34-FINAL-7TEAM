@@ -5,6 +5,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CAIFE_PROJECT_ROOT=/app \
     CAIFE_REVIEW_DB=/app/review_data/reviews.sqlite3
 
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt

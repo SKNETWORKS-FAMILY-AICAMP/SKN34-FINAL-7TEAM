@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>주문 실행 평가 · CAIFE Review</title><link rel="stylesheet" href="/assets/review.css"><link rel="stylesheet" href="/assets/runs.css">
+<script type="module" src="/assets/runs.js"></script></head><body>
+<header class="top"><div class="shell brand"><span class="mark" aria-hidden="true">C</span> CAIFE Review</div></header>
+<main class="shell"><section class="heading"><h1>주문 실행 평가</h1><a class="button" href="/questions">기존 질문 검수</a></section>
+<div id="metrics" class="metrics" aria-live="polite"></div>
+<div class="workspace"><aside><form id="start" class="panel">
+<h2>주문 사례 실행</h2><label>주문 상황<select id="scenario"></select></label>
+<label>손님 발화<input id="utterance" maxlength="500" required></label>
+<label class="check"><input type="checkbox" id="generate"> 질문 에이전트로 새 발화 생성</label>
+<button class="button primary">실행하고 평가하기</button></form>
+<section class="panel"><h2>실행 목록</h2><label>결과 필터<select id="filter"><option>전체</option><option>실패</option><option>검토</option><option>오류</option><option>통과</option></select></label>
+<div id="queue"></div></section></aside>
+<section class="panel detail"><h2>사례 상세</h2><div id="detail"></div></section></div>
+<p id="notice" role="status"></p><section class="panel"><h2>최근 학습 결과</h2><div id="training"></div><p><a href="/api/runs/approved.jsonl" download>승인한 주문 사례 내려받기</a></p></section></main></body></html>

@@ -10,10 +10,12 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from run_review import router as run_router
 from store import ACTIONS, approved_jsonl, connect, get_reviews, load_questions, save_review
 
 static_dir = Path(__file__).with_name("static")
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(run_router)
 app.mount("/assets", StaticFiles(directory=static_dir), name="assets")
 
 
@@ -27,6 +29,11 @@ class Evaluation(BaseModel):
 
 @app.get("/")
 def home():
+    return FileResponse(static_dir / "runs.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/questions")
+def questions():
     return FileResponse(static_dir / "index.html", headers={"Cache-Control": "no-cache"})
 
 

@@ -1,0 +1,74 @@
+import json
+import os
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import store
+import run_review as review
+
+
+class OrderRunTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.enterContext(patch.object(store, "DB_PATH", Path(folder.name) / "runs.sqlite3"))
+        self.enterContext(patch.dict(os.environ, OPENAI_API_KEY="test-only"))
+
+    def test_execution_approval_training_and_rerun(self):
+        quantity = 3
+
+        def action(turn):
+            from backend.app.provider_usage import record_response
+            record_response({"id":str(uuid4()), "usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}})
+            return {"source":"openai","actions":[{"type":"set_cart_quantity",
+                    "line_id":turn.state.cart[0]["line_id"], "quantity":quantity}]}
+
+        def agent(rid, role, instructions, payload, fields):
+            review.meter(rid,role,{"id":str(uuid4()),"usage":{"input_tokens":4,"output_tokens":1,"total_tokens":5}})
+            return {"text":"좀 전에 담은 아아 최종 한 잔만 남겨주오"} if role == "question_generator" else {"verdict":"통과","reason":"안내 검토"}
+
+        with patch.object(review,"assistant_turn",side_effect=action), patch.object(review,"agent",side_effect=agent):
+            rid = uuid4()
+            body = review.Execution(id=rid,kind="quantity",generate=True)
+            review.execute(body)
+            review.execute(body)
+            dash = review.dashboard()
+            self.assertEqual(len(dash["runs"]),1)
+            run = dash["runs"][0]
+            self.assertEqual(run["status"],"실패")
+            self.assertEqual(run["detail"]["after"]["cart"][0]["quantity"],3)
+            self.assertEqual(sum(t["total"] for t in dash["usage"]),22)
+            approval = review.Approval(kind="quantity",quantity=1,feedback="기존 줄의 최종 수량을 한 잔으로 변경")
+            review.approve(rid, approval)
+            review.approve(rid, approval)
+            model = review.dashboard()["model"]
+            self.assertEqual(model["id"],1)
+            self.assertEqual(model["approved"],1)
+            self.assertEqual(model["samples"],289)
+            self.assertEqual(model["evaluation"]["diagnostic"]["after"]["total"],72)
+            self.assertTrue(review.download_model(1).body)
+            self.assertEqual(json.loads(review.download_run_examples().body)["expected"]["cart"][0]["quantity"],1)
+            quantity = 1
+            review.execute(review.Execution(id=uuid4(),parent=rid,kind="quantity"))
+            self.assertEqual(review.dashboard()["runs"][0]["status"],"통과")
+
+    def test_reserved_text_and_usage_deduplication(self):
+        from fastapi import HTTPException
+        from probe_intents import CASES
+        rid = uuid4()
+        text = CASES[0][1]
+        spec = review.case_spec("add",review.get_menus()["items"])
+        with closing(review.db()) as con, con:
+            con.execute("INSERT INTO kiosk_runs(id,kind,text,status,detail) VALUES (?,?,?,?,?)",
+                        (str(rid),"add",text,"검토",json.dumps({**spec,"before":{}})))
+        with self.assertRaises(HTTPException):
+            review.approve(rid,review.Approval(kind="add"))
+        self.assertEqual(review.download_run_examples().body,b"")
+        receipt = {"id":"once","usage":{"input_tokens":3,"output_tokens":1,"total_tokens":4}}
+        for _ in range(2):
+            review.meter(str(rid),"supervisor",receipt)
+        self.assertEqual(review.dashboard()["usage"][0]["total"],4)
