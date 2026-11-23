@@ -79,3 +79,21 @@ test('options and checkout transitions check the catalog and current stage', () 
   assert.throws(() => apply(initial, [{ type: 'advance_checkout' }]), /유효하지 않은/);
   assert.throws(() => apply(initial, [{ type: 'charge_payment' }]), /유효하지 않은/);
 });
+
+test('receipts follow successful actions and a second action cannot hide what was added', () => {
+  const { next, message } = prepareOrderDecision({ state: initial, items, decision: {
+    actions: [{ type: 'add_items', items: [{ menu_id: 'ice', quantity: 2 }] }],
+    customer_reply: '더 주문하실 게 있으세요?',
+  } });
+  assert.match(message, /2잔 담았어요.*더 주문하실/);
+  const edit = apply(next, [{ type: 'set_cart_quantity', line_id: next.cart[0].lineId, quantity: 1 }]);
+  assert.equal(edit.next.cart[0].quantity, 1);
+  const remove = apply(edit.next, [{ type: 'set_cart_quantity', line_id: next.cart[0].lineId, quantity: 0 }]);
+  assert.equal(remove.next.cart.length, 0);
+  assert.equal(next.cart[0].quantity, 2);
+  assert.throws(() => apply(next, [{ type: 'set_cart_quantity', line_id: 'stale', quantity: 0 }]));
+  const confirmed = apply(initial, [
+    { type: 'add_items', items: [{ menu_id: 'ice', quantity: 2 }] }, { type: 'open_checkout' },
+  ]);
+  assert.match(confirmed.message, /2잔 담았어요.*주문 내역/);
+});

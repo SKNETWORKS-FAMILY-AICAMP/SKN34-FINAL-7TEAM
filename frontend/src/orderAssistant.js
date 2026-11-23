@@ -6,7 +6,7 @@ export const CHECKOUT_STEPS = ['review', 'supplies', 'payment', 'confirm'];
 export const SUPPLIES = [['straw', '빨대 / 스틱'], ['bag', '캐리어 / 봉투'], ['self', '직접 가져갈게요']];
 export const PAYMENT_METHODS = ['카드', '간편결제'];
 const DINING = ['매장 이용', '포장'];
-const PENDING_FIELDS = ['menu', 'temperature', 'quantity', 'option', 'dining', 'supplies', 'payment'];
+const PENDING_FIELDS = ['menu', 'temperature', 'quantity', 'option', 'dining', 'supplies', 'payment', 'cart_line'];
 
 function assertOrder(condition) {
   if (!condition) throw new Error('유효하지 않은 주문 안내입니다.');
@@ -102,9 +102,11 @@ export function prepareOrderDecision({ decision, state, items }) {
   const categories = new Set(['전체', ...items.flatMap((item) => item.categories)]);
   assertOrder(decision && Array.isArray(decision.actions) && decision.actions.length > 0 && decision.actions.length <= 6);
   const next = { ...state };
+  const receipts = [];
   let message = '';
   for (const [position, action] of decision.actions.entries()) {
     assertOrder(action && typeof action === 'object');
+    message = '';
     const duringOrder = !next.confirmHome && !next.checkout;
     switch (action.type) {
       case 'inform':
@@ -126,7 +128,7 @@ export function prepareOrderDecision({ decision, state, items }) {
       case 'set_dining':
         assertOrder(!next.confirmHome && DINING.includes(action.value));
         next.dining = action.value;
-        message = action.value === '포장' ? '포장으로 골랐어요.' : '매장에서 드시는 걸로 골랐어요.';
+        receipts.push(action.value === '포장' ? '포장으로 골랐어요.' : '매장에서 드시는 걸로 골랐어요.');
         break;
       case 'open_options': {
         assertOrder(duringOrder && index.has(action.menu_id));
@@ -160,7 +162,19 @@ export function prepareOrderDecision({ decision, state, items }) {
           added.push(name + ' ' + requested.quantity + (item.group === '푸드' ? '개' : '잔'));
         }
         Object.assign(next, { screen: 'menu', selectedItem: null, optionDraft: EMPTY_OPTIONS, pending: null, voiceDraft: null, afterVoiceAdd: true });
-        message = added.join(', ') + ' 담았어요. 더 필요한 거 있으세요?';
+        receipts.push(added.join(', ') + ' 담았어요.');
+        message = '더 필요한 거 있으세요?';
+        break;
+      }
+      case 'set_cart_quantity': {
+        const line = next.cart.find((entry) => entry.lineId === action.line_id);
+        assertOrder(duringOrder && line && Number.isInteger(action.quantity) && action.quantity >= 0 && action.quantity <= 99);
+        next.cart = action.quantity === 0 ? next.cart.filter((entry) => entry !== line)
+          : next.cart.map((entry) => entry === line ? { ...entry, quantity: action.quantity } : entry);
+        next.highlightedLine = action.quantity ? line.lineId : null;
+        if (next.pending?.field === 'cart_line') next.pending = null;
+        receipts.push(action.quantity ? line.name + ' ' + action.quantity + (line.group === '푸드' ? '개' : '잔') + '으로 바꿨어요.'
+          : line.name + ' 항목을 뺐어요.');
         break;
       }
       case 'open_checkout':
@@ -200,7 +214,8 @@ export function prepareOrderDecision({ decision, state, items }) {
         assertOrder(false);
     }
   }
-  return { next, message };
+  if (decision.customer_reply != null) message = boundedText(decision.customer_reply, 280);
+  return { next, message: [...receipts, message].filter(Boolean).join(' ') };
 }
 
 export async function getOrderDecision(turn, signal) {

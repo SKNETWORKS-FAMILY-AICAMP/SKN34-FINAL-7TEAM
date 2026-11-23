@@ -41,12 +41,55 @@ class OrderAssistantTurn(BaseModel):
     categories: list[str] = Field(max_length=40)
 
 
+# Order and descriptions of these house selections are curated, independent of sales.
+HOUSE_PICKS = {
+    "커피": ("아메리카노", "카페라떼"), "티": ("녹차", "유자차"),
+    "디카페인": ("디카페인 아메리카노", "디카페인 카페라떼"),
+    "음료": ("딸기라떼", "핫초코"), "에이드&주스": ("레몬에이드", "딸기주스"),
+    "스무디&프라페": ("밀크쉐이크", "블루베리요거트스무디"),
+    "샌드위치": ("햄치즈에그 샌드위치", "에그마요 샌드위치"),
+    "디저트": ("플레인크로플", "초콜릿칩 쿠키"),
+}
+
+
+def browse_reply(action, catalog, categories):
+    category = action["category"]
+    if category == "전체":
+        names = [c for c in ("커피", "음료", "티", "디저트") if c in categories] or sorted(categories - {"전체"})[:3]
+        return (", ".join(names) + " 메뉴가 있어요. 어떤 종류를 보여드릴까요?") if names else "메뉴판을 열었어요."
+    available = {item["name"] for item in catalog.values() if category in item.get("categories", [])}
+    names = [catalog[key]["name"] for key in action["picks"]]
+    if not names:
+        names = [name for name in HOUSE_PICKS.get(category, ()) if name in available]
+    if not names:
+        return category + " 메뉴를 보여드릴게요."
+    spoken = {"아메리카노": "깔끔한 아메리카노", "카페라떼": "우유가 들어간 카페라테"}
+    return ", ".join(spoken.get(name, name) for name in dict.fromkeys(names)) + " 메뉴가 있어요."
+
+
+def store_reply(topics, store):
+    replies = []
+    for topic in dict.fromkeys(topics):
+        if topic == "hours":
+            if "hours.open" in store and "hours.close" in store:
+                replies.append(f'영업시간은 {store["hours.open"]["value"]}부터 {store["hours.close"]["value"]}까지예요.')
+            else:
+                replies.append("영업시간은 카운터 직원에게 문의해 주세요.")
+        elif topic in store:
+            value = store[topic]["value"]
+            replies.append(f"화장실 비밀번호는 {value}예요." if topic == "restroom.passcode" else str(value))
+        else:
+            replies.append("카운터 직원에게 문의해 주세요.")
+    return " ".join(dict.fromkeys(replies))
+
+
 @router.post("/turn")
 def assistant_turn(turn: OrderAssistantTurn) -> dict:
     """Ask GPT for an order plan; the kiosk validates and applies allowed actions."""
     state = turn.state.model_dump()
     history = [entry.model_dump() for entry in turn.history]
-    evidence = OrderEvidence.from_storage().select(turn.transcript, history, state)
+    repository = OrderEvidence.from_storage()
+    evidence = repository.select(turn.transcript, history, state)
     result = {"version": turn.version, "mode": "decision"}
     action = local_information_action(turn.transcript, evidence, turn.categories, state)
     key = os.environ.get("OPENAI_API_KEY", "").strip()
@@ -64,40 +107,73 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
                 for choice in group["choices"]:
                     options[choice["id"]] = choice["label"]
                     option_ids.append(choice["id"])
-            menu_rows.append([item["id"], item["name"], item.get("temperature"), option_ids])
+            menu_rows.append([item["id"], item["name"], item.get("temperature"), option_ids, item.get("categories", [])])
 
         try:
-            actions = decide_order(key, {
+            plan = decide_order(key, {
                 "transcript": turn.transcript, "history": history, "state": state,
-                "categories": sorted(categories), "menu_fields": ["menu_id", "name", "temperature", "option_ids"],
+                "categories": sorted(categories), "menu_fields": ["menu_id", "name", "temperature", "option_ids", "categories"],
                 "menus": menu_rows, "option_labels": options,
                 "matched_menu_ids": [item["menu_id"] for item in evidence["menus"]],
                 "registered_information_available": action is not None,
             })
-            validate_plan(actions, by_id, categories)
+            actions = plan["actions"]
+            validate_plan(actions, by_id, categories, state["cart"])
         except OrderProviderError:
             return {**result, "source": "unavailable", "actions": [
                 {"type": "inform", "text": "지금 음성 주문을 처리하지 못했어요. 다시 말씀하시거나 화면에서 골라 주세요."},
             ]}
-        if actions[0]["type"] == "answer_information":
-            actions = [action or {"type": "inform", "text": "등록된 정보에서 확인하지 못했어요. 직원에게 문의해 주세요."}]
-        elif actions[0]["type"] == "cannot_help":
-            actions = [{"type": "inform", "text": "주문 내용을 다시 말씀하시거나 화면에서 선택해 주세요."}]
-        return {**result, "source": "openai", "actions": actions}
+        last = actions[-1]
+        kind = last["type"]
+        reply = None
+        if kind == "show_category":
+            reply = browse_reply(last, by_id, categories)
+        elif kind == "store_info":
+            reply = store_reply(last["topics"], repository.store)
+        elif kind == "menu_details":
+            item = by_id[last["menu_id"]]
+            if last["field"] == "price":
+                price = item.get("price")
+                reply = f'{item["name"]} 가격은 {price:,}원이에요.' if isinstance(price, int) else "가격은 카운터 직원에게 문의해 주세요."
+            else:
+                reply = str(item.get("description_raw") or "메뉴 설명은 카운터 직원에게 문의해 주세요.")[:280]
+        elif kind == "answer_information":
+            actions[-1] = action or {"type": "inform", "text": "등록된 자료로 확인하기 어려워요. 직원에게 문의해 주세요."}
+        elif kind == "staff_request":
+            reply = plan["customer_reply"] or "카운터 직원에게 요청해 주세요."
+        elif kind == "off_topic":
+            reply = "저는 카페 주문과 매장 이용을 도와드리는 직원이에요. 그 질문에는 답해 드리기 어려워요."
+        elif kind == "cannot_help":
+            reply = "어떤 도움이 필요하신지 조금 더 말씀해 주시겠어요?"
+        elif kind in {"add_items", "set_cart_quantity", "set_dining"}:
+            reply = plan["customer_reply"]
+        if kind in {"store_info", "menu_details", "staff_request", "off_topic", "cannot_help"}:
+            actions[-1] = {"type": "inform", "text": reply}
+            reply = None
+        return {**result, "source": "openai", "actions": actions, "customer_reply": reply}
     if action:
         return {**result, "source": "local_information", "actions": [action], "evidence": evidence}
     return {"version": turn.version, "mode": "rules", "evidence": evidence}
 
 
-def validate_plan(actions, catalog, categories):
-    terminal = {"ask", "open_checkout", "request_cancel", "answer_information", "cannot_help"}
+def validate_plan(actions, catalog, categories, cart=()):
+    information = {"store_info", "menu_details", "answer_information", "staff_request", "off_topic", "cannot_help"}
+    terminal = information | {"ask", "open_checkout", "request_cancel", "show_category"}
+    line_ids = {line.get("line_id") for line in cart}
     for index, action in enumerate(actions):
         kind = action["type"]
         if (kind in terminal and index != len(actions) - 1
-                or kind in {"answer_information", "cannot_help"} and len(actions) != 1):
+                or kind in {"cannot_help", "off_topic"} and len(actions) != 1):
             raise OrderProviderError("invalid_sequence")
         if kind == "show_category" and action["category"] not in categories:
             raise OrderProviderError("invalid_category")
+        if kind == "show_category" and any(key not in catalog or action["category"] not in catalog[key].get("categories", [])
+                                           for key in action["picks"]):
+            raise OrderProviderError("invalid_recommendation")
+        if kind == "menu_details" and action["menu_id"] not in catalog:
+            raise OrderProviderError("invalid_menu")
+        if kind == "set_cart_quantity" and action["line_id"] not in line_ids:
+            raise OrderProviderError("invalid_cart_line")
         if kind == "ask" and any(item_id not in catalog for item in action["items"] for item_id in item["menu_ids"]):
             raise OrderProviderError("invalid_pending_item")
         if kind == "add_items":
