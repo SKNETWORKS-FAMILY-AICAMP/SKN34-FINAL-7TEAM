@@ -10,12 +10,25 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from run_review import router as run_router
+from run_review import db, router as run_router
+from comparisons import router as comparison_router
+from backend.app.review_feedback import normalized
+from holdout import RESERVED
 from store import ACTIONS, approved_jsonl, connect, get_reviews, load_questions, save_review
 
 static_dir = Path(__file__).with_name("static")
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(run_router)
+app.include_router(comparison_router)
+
+
+@app.on_event("startup")
+def register_training_keys():
+    rows, _, _ = load_questions()
+    with closing(db()) as con, con:
+        con.execute("DELETE FROM review_training_keys")
+        con.executemany("INSERT INTO review_training_keys VALUES (?)",
+                        [(r["key"],) for r in rows if r["split"] == "train"])
 app.mount("/assets", StaticFiles(directory=static_dir), name="assets")
 
 
@@ -64,11 +77,14 @@ def review_data():
 def update_evaluation(question_id: str, evaluation: Evaluation):
     try:
         rows, _, _ = load_questions()
-        if not any(row["key"] == question_id for row in rows):
+        row = next((row for row in rows if row["key"] == question_id), None)
+        if row is None:
             raise HTTPException(404, "질문을 찾을 수 없습니다.")
+        if evaluation.status == "승인" and normalized(evaluation.question) in RESERVED:
+            raise HTTPException(422, "전후 비교 전용 문장은 학습에 사용할 수 없습니다.")
         save_review(
             question_id, evaluation.status, evaluation.question,
-            evaluation.action, evaluation.answer, evaluation.comment,
+            evaluation.action, evaluation.answer, evaluation.comment, split=row["split"],
         )
         return get_reviews()[question_id]
     except ValueError as exc:

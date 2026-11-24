@@ -87,7 +87,7 @@ def get_reviews():
         return {row['question_key']: dict(row) for row in con.execute('SELECT * FROM reviews')}
 
 
-def save_review(key, status, question, action, answer, comment):
+def save_review(key, status, question, action, answer, comment, split=None):
     if status not in {'승인', '수정 필요', '반려'}:
         raise ValueError('유효하지 않은 검토 상태입니다.')
     question, action, answer, comment = (value.strip() for value in (question, action, answer, comment))
@@ -96,6 +96,12 @@ def save_review(key, status, question, action, answer, comment):
     if status == '승인' and not action:
         raise ValueError('승인하려면 예상 행동을 입력해 주세요.')
     with closing(connect()) as con:
+        if split is not None:
+            con.execute("CREATE TABLE IF NOT EXISTS review_training_keys(question_key TEXT PRIMARY KEY)")
+            if split == "train":
+                con.execute("INSERT OR IGNORE INTO review_training_keys VALUES (?)", (key,))
+            else:
+                con.execute("DELETE FROM review_training_keys WHERE question_key=?", (key,))
         values = (key, status, question, action, answer, comment)
         con.execute('''INSERT INTO reviews (question_key,status,question,expected_action,expected_answer,comment)
           VALUES (?,?,?,?,?,?) ON CONFLICT(question_key) DO UPDATE SET

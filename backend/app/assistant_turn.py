@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .assistant_evidence import OrderEvidence, local_information_action
+from .review_feedback import select_examples
 from .openai_order import OrderProviderError, decide_order
 
 router = APIRouter(prefix="/api/assistant")
@@ -110,7 +111,9 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
             menu_rows.append([item["id"], item["name"], item.get("temperature"), option_ids, item.get("categories", [])])
 
         try:
+            examples = select_examples(turn.transcript, state, history)
             plan = decide_order(key, {
+                **({"approved_examples": examples} if examples else {}),
                 "transcript": turn.transcript, "history": history, "state": state,
                 "categories": sorted(categories), "menu_fields": ["menu_id", "name", "temperature", "option_ids", "categories"],
                 "menus": menu_rows, "option_labels": options,

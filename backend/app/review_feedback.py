@@ -1,0 +1,97 @@
+"""Read approved examples for the kiosk, with a frozen input during a paired evaluation."""
+import json
+import logging
+import os
+import re
+import sqlite3
+import unicodedata
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+
+_snapshot = ContextVar("feedback_snapshot", default=None)
+_trace = ContextVar("feedback_trace", default=None)
+
+
+def normalized(text):
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).casefold())
+
+
+def read_approved():
+    default = Path(__file__).resolve().parents[2] / "review_data/reviews.sqlite3"
+    path = Path(os.environ.get("CAIFE_REVIEW_DB", default))
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as con:
+        con.execute("BEGIN")
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        result = []
+        if "run_approvals" in tables:
+            result = [{"id":rid, **json.loads(example)} for rid, example in con.execute(
+                "SELECT run_id,example FROM run_approvals ORDER BY run_id")]
+        if {"reviews","review_training_keys"} <= tables:
+            for key, text, action, reply, note in con.execute("""SELECT question_key,question,
+                expected_action,expected_answer,comment FROM reviews JOIN review_training_keys USING(question_key)
+                WHERE status='승인' ORDER BY question_key"""):
+                result.append({"id":key, "text":text, "expected":action[:400], "reply":reply[:250], "guidance":note[:400]})
+    return result
+
+
+@contextmanager
+def feedback_scope(examples=None):
+    ids = []
+    token = _snapshot.set(examples)
+    trace = _trace.set(ids)
+    try:
+        yield ids
+    finally:
+        _trace.reset(trace)
+        _snapshot.reset(token)
+
+
+def grams(text):
+    word = re.sub(r"(주세요|주실래요|주십시오|해주오|주셔요|주이소|해주세요|부탁해요)[.!?]*$", "", normalized(text))
+    return {word[i:i+2] for i in range(len(word)-1)}
+
+
+# Compare the meaning-bearing fragments as well as the literal wording.
+CUES = (
+    r"줄여|줄이|만남|만해|잔으로|개로|잔만|개만|정정|수량",
+    r"하나더|한잔더|보태|늘려|추가", r"빼|취소|지워|없애|안먹",
+    r"영업|문닫|몇시|마감", r"카페인|디카페인", r"결제|계산",
+    r"포크|빨대|직원", r"보여|목록|띄워", r"뜨거|따뜻|아이스|차갑",
+)
+
+
+def select_examples(text, state, history):
+    rows = _snapshot.get()
+    if rows is None:
+        try:
+            rows = read_approved()
+        except (sqlite3.Error, OSError, ValueError):
+            logging.getLogger(__name__).exception("Approved example lookup failed")
+            return []
+    query = normalized(text)
+    query_grams = grams(text)
+    cues = {i for i, expr in enumerate(CUES) if re.search(expr, query)}
+    context = grams(" ".join(x["text"] for x in history[-2:]))
+    ranked = []
+    for row in rows:
+        candidate = normalized(row["text"])
+        features = grams(row["text"])
+        lexical = len(query_grams & features) / max(1, len(query_grams | features))
+        shared_cue = any(re.search(CUES[i], candidate) for i in cues)
+        if query != candidate and lexical < .13 and not shared_cue:
+            continue
+        score = 2 * (query == candidate) + lexical + .35 * shared_cue
+        before = row.get("before", {})
+        if before:
+            score += .16 * (bool(before.get("cart")) == bool(state["cart"]))
+            score += .1 * (before.get("phase") == state["phase"])
+        score += .1 * len(context & features) / max(1,len(context | features))
+        ranked.append((score,row))
+    selected = [row for _, row in sorted(ranked,key=lambda pair:-pair[0])[:3]]
+    if _trace.get() is not None:
+        _trace.get().extend(row["id"] for row in selected)
+    return [{k:(v[:500] if isinstance(v,str) else v) for k,v in row.items() if k != "id"}
+            for row in selected]

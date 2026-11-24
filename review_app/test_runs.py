@@ -29,7 +29,7 @@ class OrderRunTest(unittest.TestCase):
 
         def agent(rid, role, instructions, payload, fields):
             review.meter(rid,role,{"id":str(uuid4()),"usage":{"input_tokens":4,"output_tokens":1,"total_tokens":5}})
-            return {"text":"좀 전에 담은 아아 최종 한 잔만 남겨주오"} if role == "question_generator" else {"verdict":"통과","reason":"안내 검토"}
+            return {"text":"좀 전에 담은 아아 최종 한 잔만 남겨주오"} if role == "question_generator" else {"verdict":"통과","certain":True,"reason":"안내 검토"}
 
         with patch.object(review,"assistant_turn",side_effect=action), patch.object(review,"agent",side_effect=agent):
             rid = uuid4()
@@ -55,6 +55,24 @@ class OrderRunTest(unittest.TestCase):
             quantity = 1
             review.execute(review.Execution(id=uuid4(),parent=rid,kind="quantity"))
             self.assertEqual(review.dashboard()["runs"][0]["status"],"통과")
+
+    def test_automatic_routing_and_training(self):
+        with patch.object(review,"assistant_turn",return_value={"source":"openai","actions":[
+                {"type":"set_cart_quantity","line_id":"unused","quantity":1}]}):
+            def decide(turn):
+                return {"source":"openai","actions":[{"type":"set_cart_quantity",
+                        "line_id":turn.state.cart[0]["line_id"],"quantity":1}]}
+            for verdict,certain,route in [("통과",True,"자동 승인"),("통과",False,"검토 대기"),("실패",True,"자동 실패")]:
+                rid=uuid4()
+                with patch.object(review,"assistant_turn",side_effect=decide), patch.object(review,"agent",
+                        return_value={"verdict":verdict,"certain":certain,"reason":"검증"}):
+                    review.execute(review.Execution(id=rid,kind="quantity",text="제 주문 두 잔 중 한 잔만 남겨주십시오"))
+                run=review.dashboard()["runs"][0]
+                self.assertEqual(run["disposition"],route)
+                if route=="검토 대기":
+                    review.dismiss(rid)
+                    self.assertEqual(review.dashboard()["runs"][0]["disposition"],"학습 제외")
+            self.assertEqual(review.dashboard()["model"]["approved"],1)
 
     def test_pricing_cached_legacy_and_unknown(self):
         rid = str(uuid4())

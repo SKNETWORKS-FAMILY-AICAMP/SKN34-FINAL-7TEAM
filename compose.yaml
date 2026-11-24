@@ -6,6 +6,7 @@ services:
       CAIFE_OPENAI_ORDER_MODEL: "${CAIFE_OPENAI_ORDER_MODEL:-gpt-4.1-mini}"
       CAIFE_MENU_DATA_FILE: /app/data/menus/mega/mega_menu.json
       CAIFE_STORE_FACTS_FILE: /app/data/store/store.facts.json
+      CAIFE_REVIEW_DB: /app/review_data/reviews.sqlite3
       CAIFE_ORDER_DB_FILE: /app/data/orders/caife.sqlite3
     ports:
       - "127.0.0.1:${CAIFE_BACKEND_PORT:-8000}:8000"
@@ -14,6 +15,7 @@ services:
       - ./data/menus/mega:/app/data/menus/mega:ro
       - ./data/store:/app/data/store:ro
       - ./data/orders:/app/data/orders
+      - caife_review_data:/app/review_data:ro
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
 
   frontend:

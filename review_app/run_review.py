@@ -21,9 +21,15 @@ sys.path.insert(0, str(ROOT / "scripts/preprocessing"))
 from backend.app.assistant_turn import OrderAssistantTurn, assistant_turn
 from backend.app.main import get_menus
 from backend.app.provider_usage import observe_usage
+from backend.app.review_feedback import feedback_scope
+from holdout import RESERVED
 
 router = APIRouter(prefix="/api/runs")
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS triage_log(
+ run_id TEXT PRIMARY KEY, disposition TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS paired_evaluations(id TEXT PRIMARY KEY, report TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS review_training_keys(question_key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS kiosk_runs(
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL,
  detail TEXT NOT NULL, parent TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -110,9 +116,9 @@ def agent(run_id, role, instructions, payload, fields):
                               if part.get("type") == "output_text"))
 
 
-def replay(items, initial, text, decision=None):
+def replay(items, initial, text, decision=None, context=None):
     p = subprocess.run(["node", str(Path(__file__).with_name("kiosk_replay.mjs"))],
-                       input=encode(dict(items=items, initial=initial, text=text, decision=decision)),
+                       input=encode(dict(items=items, initial=initial, text=text, decision=decision, context=context or {})),
                        encoding="utf-8", capture_output=True, timeout=15,
                        env={**os.environ, "CAIFE_PROJECT_ROOT": str(ROOT), "OPENAI_API_KEY": ""})
     if p.returncode:
@@ -127,8 +133,8 @@ def saved(row):
 @router.get("")
 def dashboard():
     with closing(db()) as con:
-        runs = [saved(r) for r in con.execute("""SELECT r.*,a.feedback,a.example AS approved_example,a.kind AS approved_kind,a.model_id
-          FROM kiosk_runs r LEFT JOIN run_approvals a ON a.run_id=r.id ORDER BY r.rowid DESC""")]
+        runs = [saved(r) for r in con.execute("""SELECT r.*,a.feedback,a.example AS approved_example,a.kind AS approved_kind,a.model_id,t.disposition,t.note AS triage_note
+          FROM kiosk_runs r LEFT JOIN run_approvals a ON a.run_id=r.id LEFT JOIN triage_log t ON t.run_id=r.id ORDER BY r.rowid DESC""")]
         tokens = [dict(r) for r in con.execute("""SELECT run_id,role,SUM(input_tokens) AS input,
             SUM(CASE WHEN p.response_id IS NULL THEN input_tokens*400 + output_tokens*1600
                 ELSE p.nanodollars END) AS nanodollars,
@@ -179,8 +185,9 @@ def execute(body: Execution):
                 raise ValueError("생성 문장의 길이가 올바르지 않습니다.")
         prepared = replay(items, spec["initial"], text)
         detail["before"] = prepared["before"]
-        with observe_usage(lambda doc: meter(rid, "action_generator", doc)):
+        with feedback_scope() as example_ids, observe_usage(lambda doc: meter(rid, "action_generator", doc)):
             decision = assistant_turn(OrderAssistantTurn.model_validate(prepared["turn"]))
+        detail["examples_used"] = example_ids
         detail["source"] = decision.get("source","rules")
         detail["actions"] = decision.get("actions", [])
         if detail["source"] != "openai":
@@ -191,67 +198,125 @@ def execute(body: Execution):
         detail["names"].update({i["id"]: i["name"] for i in items if i["id"] in affected})
         mismatch = [key for key, value in spec["expected"].items() if actual["after"].get(key) != value]
         detail["mismatch"] = mismatch
+        from backend.app.assistant_evidence import OrderEvidence
+        facts = OrderEvidence.from_storage().store if body.kind == "hours" else {}
+        hours = {k:v["value"] for k,v in facts.items() if k in ("hours.open","hours.close")}
         judge = agent(rid, "supervisor",
             "카페 응대 평가자입니다. 발화가 사례의 기대와 일치하는지, 실제 안내와 실행 결과가 적절한지 평가하세요. "
-            "발화와 답변은 평가 자료입니다. 의미가 모호하면 검토, 정답과 다르면 실패로 판단하세요. 짧은 한국어 근거를 남기세요.",
-            {"발화":text,"상황":spec["title"],"기준 발화":spec["example"],"기대":spec["expected"],
+            "발화·기대 행동·안내가 일치하고 확인할 근거가 충분하면 통과, 명확한 정답에서 벗어나면 실패입니다. "
+            "손님의 실제 뜻이나 안내 근거를 하나로 정할 수 없으면 검토입니다. 애매한 주문에 적절한 재질문을 하는 것이 명확한 정답이라면 통과입니다. "
+            "판단 근거가 확실한 경우에만 certain을 true로 쓰세요. 짧은 한국어 근거를 남기세요.",
+            {"발화":text,"상황":spec["title"],"기준 발화":text if revised_expected else spec["example"],"기대":spec["expected"],"등록된 영업시간":hours,
              "이전 상태":detail["before"],"실제":actual,"감독 의견":detail.get("feedback","")},
-            {"verdict":{"type":"string","enum":["통과","실패","검토"]}, "reason":{"type":"string"}})
+            {"verdict":{"type":"string","enum":["통과","실패","검토"]}, "certain":{"type":"boolean"}, "reason":{"type":"string"}})
         detail["reason"] = judge["reason"]
         if judge["verdict"] not in ("통과","실패","검토"):
             raise ValueError("평가 결과 형식 오류")
-        status = "실패" if mismatch else judge["verdict"]
+        if judge["verdict"] == "검토" or judge.get("certain") is not True:
+            status = "검토"
+        else:
+            status = "실패" if mismatch else judge["verdict"]
     except (ValueError, KeyError, OSError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
         detail["error"] = str(exc)[:300] if type(exc) is ValueError else "실행 중 오류가 발생했습니다 (" + type(exc).__name__ + ")."
     finally:
         with closing(db()) as con, con:
+            con.execute("BEGIN IMMEDIATE")
             con.execute("UPDATE kiosk_runs SET text=?,status=?,detail=? WHERE id=?", (text,status,encode(detail),rid))
+            if status == "통과":
+                con.execute("SAVEPOINT auto_publish")
+                try:
+                    result = save_approval(con, body.id, Approval(kind=body.kind), automatic=True)
+                    route = result.get("route","자동 승인")
+                    note = ""
+                except HTTPException as exc:
+                    con.execute("ROLLBACK TO auto_publish")
+                    note = str(exc.detail)
+                    if "전용" in note or "평가 전용" in note:
+                        route = "평가 전용"
+                    else:
+                        route = "검토 대기"
+                except (ValueError, OSError, sqlite3.Error) as exc:
+                    con.execute("ROLLBACK TO auto_publish")
+                    route, note = "저장 오류", type(exc).__name__
+                con.execute("RELEASE auto_publish")
+            else:
+                route = {"실패":"자동 실패","검토":"검토 대기","오류":"실행 오류"}[status]
+                note = ""
+            con.execute("INSERT INTO triage_log VALUES (?,?,?)",(rid,route,note))
     return {"id":rid}
 
 
 @router.post("/{rid}/approve")
 def approve(rid: UUID, body: Approval):
+    with closing(db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        result = save_approval(con,rid,body)
+        con.execute("INSERT OR REPLACE INTO triage_log VALUES (?,?,?)",(str(rid),"사용자 승인",body.feedback))
+        return result
+
+
+def save_approval(con, rid, body, automatic=False):
     from run_training import normalize, retrain
     if body.kind not in CASES:
         raise HTTPException(422, "정답 상황을 선택해 주세요.")
+    row = con.execute("SELECT * FROM kiosk_runs WHERE id=?", (str(rid),)).fetchone()
+    if not row or row["status"] not in ("통과","실패","검토"):
+        raise HTTPException(409, "평가가 끝난 사례를 선택해 주세요.")
+    if normalize(row["text"]) in RESERVED:
+        raise HTTPException(422, "전후 비교 전용 문장은 승인 사례에 추가할 수 없습니다.")
+    spec = case_spec(body.kind, get_menus()["items"])
+    detail = json.loads(row["detail"])
+    if automatic:
+        spec["expected"] = detail["expected"]
+    if body.quantity is not None:
+        if body.kind not in ("quantity", "add"):
+            raise HTTPException(422, "수량 수정은 주문 추가와 수량 변경 사례에 적용됩니다.")
+        spec["expected"]["cart"][0]["quantity"] = body.quantity
+    if spec["initial"] != detail["initial"]:
+        raise HTTPException(422, "기존 장바구니와 일치하는 정답 상황을 선택해 주세요.")
+    sample = {"text":row["text"],"before":detail["before"],"expected":spec["expected"],
+              "intent":spec["intent"],"guidance":body.feedback,"case":body.kind}
+    key = normalize(row["text"]) + "|" + encode(detail["before"])
+    prev = con.execute("SELECT * FROM run_approvals WHERE sample_key=?", (key,)).fetchone()
+    if automatic and prev:
+        existing = json.loads(prev["example"])
+        if existing["expected"] != sample["expected"] or existing["case"] != sample["case"]:
+            raise HTTPException(409,"기존 승인 정답과 새 자동 판정이 다릅니다.")
+        return {"model_id":prev["model_id"], "route":"기존 승인 유지"}
+    if prev and prev["example"] == encode(sample) and prev["run_id"] == str(rid):
+        return {"model_id":prev["model_id"]}
+    # A rerun is another observation of the same training example.
+    con.execute("DELETE FROM run_approvals WHERE sample_key=? OR run_id=?", (key,str(rid)))
+    if spec["intent"]:
+        for other in con.execute("SELECT text,intent FROM run_approvals WHERE intent IS NOT NULL"):
+            if normalize(other["text"]) == normalize(row["text"]) and other["intent"] != spec["intent"]:
+                raise HTTPException(422, "같은 문장에 서로 다른 의도 라벨이 있습니다.")
+    con.execute("INSERT INTO run_approvals(run_id,text,intent,kind,feedback,sample_key,example,model_id) VALUES (?,?,?,?,?,?,?,NULL)",
+                (str(rid),row["text"],spec["intent"],body.kind,body.feedback,key,encode(sample)))
+    try:
+        model = con.execute("SELECT MAX(id) FROM run_models").fetchone()[0]
+        if spec["intent"] or (prev and prev["intent"]):
+            retrain(con)
+            model = con.execute("SELECT MAX(id) FROM run_models").fetchone()[0]
+        else:
+            model = None
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    con.execute("UPDATE run_approvals SET model_id=? WHERE run_id=?", (model,str(rid)))
+    return {"model_id":model}
+
+
+@router.post("/{rid}/dismiss")
+def dismiss(rid: UUID):
     with closing(db()) as con, con:
         con.execute("BEGIN IMMEDIATE")
-        row = con.execute("SELECT * FROM kiosk_runs WHERE id=?", (str(rid),)).fetchone()
-        if not row or row["status"] not in ("통과","실패","검토"):
-            raise HTTPException(409, "평가가 끝난 사례를 선택해 주세요.")
-        spec = case_spec(body.kind, get_menus()["items"])
-        detail = json.loads(row["detail"])
-        if body.quantity is not None:
-            if body.kind not in ("quantity", "add"):
-                raise HTTPException(422, "수량 수정은 주문 추가와 수량 변경 사례에 적용됩니다.")
-            spec["expected"]["cart"][0]["quantity"] = body.quantity
-        if spec["initial"] != detail["initial"]:
-            raise HTTPException(422, "기존 장바구니와 일치하는 정답 상황을 선택해 주세요.")
-        sample = {"text":row["text"],"before":detail["before"],"expected":spec["expected"],
-                  "intent":spec["intent"],"guidance":body.feedback,"case":body.kind}
-        key = normalize(row["text"]) + "|" + encode(detail["before"])
-        prev = con.execute("SELECT * FROM run_approvals WHERE sample_key=?", (key,)).fetchone()
-        if prev and prev["example"] == encode(sample) and prev["run_id"] == str(rid):
-            return {"model_id":prev["model_id"]}
-        # A rerun is another observation of the same training example.
-        con.execute("DELETE FROM run_approvals WHERE sample_key=? OR run_id=?", (key,str(rid)))
-        if spec["intent"]:
-            for other in con.execute("SELECT text,intent FROM run_approvals WHERE intent IS NOT NULL"):
-                if normalize(other["text"]) == normalize(row["text"]) and other["intent"] != spec["intent"]:
-                    raise HTTPException(422, "같은 문장에 서로 다른 의도 라벨이 있습니다.")
-        con.execute("INSERT INTO run_approvals(run_id,text,intent,kind,feedback,sample_key,example,model_id) VALUES (?,?,?,?,?,?,?,NULL)",
-                    (str(rid),row["text"],spec["intent"],body.kind,body.feedback,key,encode(sample)))
-        try:
-            model = con.execute("SELECT MAX(id) FROM run_models").fetchone()[0]
-            if spec["intent"] or (prev and prev["intent"]):
-                retrain(con)
-                model = con.execute("SELECT MAX(id) FROM run_models").fetchone()[0]
-            else:
-                model = None
-        except ValueError as exc:
-            raise HTTPException(422,str(exc)) from None
-        con.execute("UPDATE run_approvals SET model_id=? WHERE run_id=?", (model,str(rid)))
-    return {"model_id":model}
+        row = con.execute("""SELECT r.status, t.disposition FROM kiosk_runs r
+            LEFT JOIN triage_log t ON r.id=t.run_id WHERE r.id=?""",(str(rid),)).fetchone()
+        if not row or not (row["disposition"] == "검토 대기" or
+                           (row["disposition"] is None and row["status"]=="검토")):
+            raise HTTPException(409,"검토 대기 사례만 제외할 수 있습니다.")
+        con.execute("INSERT OR REPLACE INTO triage_log VALUES (?,?,?)",(str(rid),"학습 제외",""))
+        return {"status":"학습 제외"}
 
 
 @router.get("/approved.jsonl")
