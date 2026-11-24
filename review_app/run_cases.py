@@ -47,3 +47,9 @@ def varied_case(kind, items, serial):
     else:
         spec["example"] = f"담은 {name} 전부 빼 주세요."
     return spec
+
+
+def same_state(actual, expected):
+    def ordered(lines):
+        return sorted((r["id"],r["quantity"],tuple(sorted(r["options"]))) for r in lines)
+    return [k for k in expected if (ordered(actual[k]) != ordered(expected[k]) if k=="cart" else actual[k]!=expected[k])]

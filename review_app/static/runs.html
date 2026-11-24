@@ -15,7 +15,7 @@
 <div class="workspace"><aside><form id="start" class="panel">
 <h2>주문 사례 실행</h2><label>주문 상황<select id="scenario"></select></label>
 <label>손님 발화<input id="utterance" maxlength="500" required></label>
-<label class="check"><input type="checkbox" id="generate"> 질문 에이전트로 새 발화 생성</label>
+<label class="check"><input type="checkbox" id="generate"> GPT가 상황과 질문을 자유롭게 생성</label>
 <button class="button primary">실행하고 평가하기</button></form>
 <section class="panel"><h2>실행 목록</h2><label>결과 필터<select id="filter"><option>내 검토 대기</option><option>전체</option><option>실패</option><option>검토</option><option>오류</option><option>통과</option></select></label>
 <div id="queue"></div><div class="pagination"><button id="prev-page" class="button">이전</button><span id="page"></span><button id="next-page" class="button">다음</button></div></section></aside>

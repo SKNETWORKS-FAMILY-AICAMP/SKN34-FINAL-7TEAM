@@ -31,7 +31,12 @@ class AutomaticReviewTest(unittest.TestCase):
             before_request({"model":batch_meter.review_model(role),"max_output_tokens":max_output})
             review.meter(run_id,role,receipt(role))
             if role=="question_generator":
-                return {"text":[e["예시"]+" 손님 부탁입니다" for e in payload]}
+                self.assertNotIn("예시",payload)
+                self.assertNotIn("상황",payload)
+                return {"scenarios":[{"text":text,"situation":"방문 손님","rubric":"주문을 추가하지 않는다",
+                       "label":"기타","initial":[],"expected":[]} for text in
+                       ("쪼매 쉬었다 가도 됩니꺼","손녀랑 나눠 마실 음료 있을까요","Is there a quiet seat?")],
+                       "generation_receipt":{"model":"offline","response_id":"test-pack"}}
             return {"verdict":"검토","certain":False,"reason":"해석이 모호함"}
         def action(turn):
             before_request({"model":batch_meter.review_model("action_generator"),"max_output_tokens":600})
@@ -46,6 +51,7 @@ class AutomaticReviewTest(unittest.TestCase):
         self.assertEqual(dashboard["usage_total"]["total"],7*120)
         self.assertEqual(job["spent"],dashboard["usage_total"]["nanodollars"])
         self.assertEqual(dashboard["waiting"],3)
+        self.assertTrue(all(r["kind"]=="customer" and r["detail"]["generation"]["response_id"]=="test-pack" for r in dashboard["runs"]))
 
     def test_cost_cap_and_interrupted_receipt(self):
         job=automatic.start(automatic.Job(target=20000,budget_cents=1))["job"]

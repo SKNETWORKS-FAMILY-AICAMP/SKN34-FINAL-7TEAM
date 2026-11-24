@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 import run_review as review
+from run_cases import same_state
 from backend.app.review_feedback import feedback_scope, normalized, read_approved
 from backend.app.assistant_evidence import OrderEvidence
 from holdout import CASES, INTERRUPTION, RESERVED, SUITE_VERSION, setup
@@ -20,12 +21,6 @@ router = APIRouter(prefix="/api/comparisons")
 class Request(BaseModel):
     id: UUID
     case: str = "all"
-
-
-def same_state(actual, expected):
-    def ordered(lines):
-        return sorted((r["id"],r["quantity"],tuple(sorted(r["options"]))) for r in lines)
-    return [k for k in expected if (ordered(actual[k]) != ordered(expected[k]) if k=="cart" else actual[k]!=expected[k])]
 
 
 def evaluate(rid, key, items, examples):

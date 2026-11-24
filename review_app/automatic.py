@@ -11,7 +11,8 @@ from pydantic import BaseModel, Field
 
 import run_review as review
 from batch_meter import billed_job, review_model
-from run_cases import CASES, varied_case
+from run_cases import varied_case
+from question_scenarios import make_questions
 from run_training import normalize, retrain, training_inputs
 
 router = APIRouter(prefix="/api/automatic")
@@ -85,26 +86,10 @@ def settle_unknown(jid: str):
 
 def generate_pack(row, items):
     size = min(8, row["target"] - row["evaluated"])
-    serial = row["serial"]
-    seed = int(row["id"][:8], 16)
-    styles = ("짧은 일상 대화", "앞말을 고쳐 말함", "자연스러운 지역 어투", "정중한 부탁",
-              "키오스크가 낯선 손님", "간접 표현", "주문을 서두르는 손님")
-    entries = []
-    for i in range(size):
-        n = serial + i
-        kind = tuple(CASES)[(seed+n) % len(CASES)]
-        spec = varied_case(kind, items, seed+n)
-        entries.append({"번호": i, "상황": kind, "예시": spec["example"],
-                        "말투": styles[(seed+n+n//len(CASES)) % len(styles)]})
-    result = review.agent(row["id"], "question_generator",
-        "각 번호의 손님 발화를 한 문장씩 작성하세요. 기준 메뉴·수량·온도·요청은 유지하고 "
-        "각 말투와 대화 맥락에 맞게 자연스럽게 바꾸세요. 고령층 말투를 희화화하지 마세요. "
-        "입력 순서대로 text 배열만 반환하세요.", entries,
-        {"text":{"type":"array","items":{"type":"string"}}}, max_output=160*size)
-    texts = result.get("text")
-    if not isinstance(texts,list) or len(texts)!=size or any(not isinstance(t,str) or not 0<len(t.strip())<=500 for t in texts):
-        raise ValueError("질문 묶음 형식 오류")
-    return [{"kind":e["상황"],"text":t.strip(),"seed":seed+serial+i} for i,(e,t) in enumerate(zip(entries,texts))]
+    with closing(review.db()) as con:
+        recent = [r[0] for r in con.execute("""SELECT json_extract(detail,'$.title') FROM kiosk_runs
+                    WHERE json_extract(detail,'$.generation') IS NOT NULL ORDER BY rowid DESC LIMIT 8""")]
+    return make_questions(review.agent,row["id"],items,size,recent)
 
 
 def train_pending(minimum):
@@ -128,7 +113,8 @@ def process(row, items):
             con.execute("UPDATE auto_jobs SET queued=?,serial=serial+? WHERE id=?",
                         (review.encode(queue),len(queue),jid))
     entry = queue.pop(0)
-    spec = varied_case(entry["kind"], items, entry["seed"])
+    # Before free generation, a saved queue contained a fixed case and seed.
+    spec = entry["spec"] if "spec" in entry else varied_case(entry["kind"], items, entry["seed"])
     text = entry["text"]
     key = normalize(text)
     rid = uuid4()

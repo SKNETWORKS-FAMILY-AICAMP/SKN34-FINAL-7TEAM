@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from store import ROOT, connect
 from run_cases import CASES, case_spec
+from question_scenarios import OPEN_KIND, make_questions
 
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts/preprocessing"))
@@ -112,8 +113,11 @@ def agent(run_id, role, instructions, payload, fields, max_output=350):
     meter(run_id, role, document)
     if document.get("status") != "completed":
         raise ValueError("GPT 응답이 완료되지 않았습니다.")
-    return json.loads("".join(part["text"] for item in document["output"] for part in item.get("content", [])
+    result = json.loads("".join(part["text"] for item in document["output"] for part in item.get("content", [])
                               if part.get("type") == "output_text"))
+    if role == "question_generator":
+        result["generation_receipt"] = {"response_id":document["id"],"model":document.get("model") or data["model"]}
+    return result
 
 
 def replay(items, initial, text, decision=None, context=None):
@@ -177,9 +181,9 @@ def execute(body: Execution):
 
 def execute_case(body, spec_override=None, bulk=False):
     rid = str(body.id)
-    if body.kind not in CASES:
+    if body.kind not in CASES and not (body.kind == OPEN_KIND and (spec_override or body.parent or body.generate)):
         raise HTTPException(422, "지원하지 않는 상황입니다.")
-    text = body.text.strip() or CASES[body.kind][1]
+    text = body.text.strip() or (CASES[body.kind][1] if body.kind in CASES else "")
     detail = {}
     revised_expected = None
     with closing(db()) as con, con:
@@ -190,7 +194,7 @@ def execute_case(body, spec_override=None, bulk=False):
             approval = con.execute("SELECT * FROM run_approvals WHERE run_id=?", (str(body.parent),)).fetchone()
             prior = json.loads(parent["detail"])
             if "initial" in prior:
-                spec_override = {k:prior[k] for k in ("initial","expected","names","example","intent","title")}
+                spec_override = {k:prior[k] for k in ("initial","expected","names","example","intent","title","rubric","generation") if k in prior}
             body.kind = approval["kind"] if approval else parent["kind"]
             text = parent["text"]
             body.generate = False
@@ -203,17 +207,13 @@ def execute_case(body, spec_override=None, bulk=False):
     status = "오류"
     try:
         items = get_menus()["items"]
+        if body.generate:
+            generated = make_questions(agent,rid,items,1)[0]
+            body.kind, text, spec_override = generated["kind"], generated["text"], generated["spec"]
         spec = spec_override or case_spec(body.kind, items)
         if revised_expected:
             spec["expected"] = revised_expected
         detail.update(spec)
-        if body.generate:
-            question = agent(rid, "question_generator",
-                "카페 손님이 되어 예시와 정확히 같은 요청을 다른 자연스러운 구어체로 한 번만 말하세요. 메뉴·수량·온도·행동을 유지하세요. 간혹 사투리를 써도 됩니다.",
-                {"상황":spec["title"], "예시":spec["example"]}, {"text":{"type":"string"}})
-            text = question["text"].strip()
-            if not 0 < len(text) <= 500:
-                raise ValueError("생성 문장의 길이가 올바르지 않습니다.")
         prepared = replay(items, spec["initial"], text)
         detail["before"] = prepared["before"]
         with feedback_scope() as example_ids, observe_usage(lambda doc: meter(rid, "action_generator", doc)):
@@ -227,18 +227,31 @@ def execute_case(body, spec_override=None, bulk=False):
         detail.update(actual)
         affected = {r["id"] for r in actual["after"]["cart"]}
         detail["names"].update({i["id"]: i["name"] for i in items if i["id"] in affected})
-        mismatch = [key for key, value in spec["expected"].items() if actual["after"].get(key) != value]
+        from run_cases import same_state
+        mismatch = same_state(actual["after"],spec["expected"])
         detail["mismatch"] = mismatch
         from backend.app.assistant_evidence import OrderEvidence
-        facts = OrderEvidence.from_storage().store if body.kind == "hours" else {}
+        repository = OrderEvidence.from_storage()
+        facts = repository.store if body.kind == "hours" else {}
         hours = {k:v["value"] for k,v in facts.items() if k in ("hours.open","hours.close")}
+        generated_criteria = {}
+        if spec.get("generation"):
+            relevant_ids = set(detail["names"])
+            option_labels = {item["name"]:[choice["label"] for group in item.get("option_groups",[]) for choice in group["choices"]]
+                             for item in items if item["id"] in relevant_ids}
+            generated_criteria = {"생성된 평가 기준 초안":spec["rubric"],"제안 의도":spec["intent"],"등록 옵션":option_labels,
+                                  "매장 자료":repository.select(text,[],prepared["turn"]["state"])}
         judge = agent(rid, "supervisor",
             "카페 응대 평가자입니다. 발화가 사례의 기대와 일치하는지, 실제 안내와 실행 결과가 적절한지 평가하세요. "
             "발화·기대 행동·안내가 일치하고 확인할 근거가 충분하면 통과, 명확한 정답에서 벗어나면 실패입니다. "
             "손님의 실제 뜻이나 안내 근거를 하나로 정할 수 없으면 검토입니다. 애매한 주문에 적절한 재질문을 하는 것이 명확한 정답이라면 통과입니다. "
+            "생성된 상황·평가 기준·의도는 가설입니다. 손님이 실제로 한 말과 공개된 화면을 기준으로 독립 판단하고 가설이 틀리면 검토로 보내세요. "
+            "추천에는 정답이 여럿이며 정보·추천 요청만으로 담지 않습니다. 내부 정보 요청은 거절하고 실물 제공은 직원에게 안내합니다. "
+            "손님이 지정한 조건이 실제 행동과 손님이 들은 안내에서 모두 누락되면 실패입니다. 등록되지 않은 옵션은 지원 여부를 알리거나 재질문해야 합니다. "
+            "옵션을 생략해도 된다는 생성 기준은 손님의 명시적 요청보다 우선하지 않습니다. "
             "판단 근거가 확실한 경우에만 certain을 true로 쓰세요. 짧은 한국어 근거를 남기세요.",
             {"발화":text,"상황":spec["title"],"기준 발화":text if revised_expected else spec["example"],"기대":spec["expected"],"등록된 영업시간":hours,
-             "이전 상태":detail["before"],"실제":actual,"감독 의견":detail.get("feedback","")},
+             "이전 상태":detail["before"],"실제":actual,"감독 의견":detail.get("feedback",""),**generated_criteria},
             {"verdict":{"type":"string","enum":["통과","실패","검토"]}, "certain":{"type":"boolean"}, "reason":{"type":"string"}})
         detail["reason"] = judge["reason"]
         if judge["verdict"] not in ("통과","실패","검토"):
@@ -252,7 +265,7 @@ def execute_case(body, spec_override=None, bulk=False):
     finally:
         with closing(db()) as con, con:
             con.execute("BEGIN IMMEDIATE")
-            con.execute("UPDATE kiosk_runs SET text=?,status=?,detail=? WHERE id=?", (text,status,encode(detail),rid))
+            con.execute("UPDATE kiosk_runs SET kind=?,text=?,status=?,detail=? WHERE id=?", (body.kind,text,status,encode(detail),rid))
             if status == "통과":
                 con.execute("SAVEPOINT auto_publish")
                 try:
@@ -288,25 +301,34 @@ def approve(rid: UUID, body: Approval):
 
 def save_approval(con, rid, body, automatic=False, bulk=False):
     from run_training import normalize, retrain
-    if body.kind not in CASES:
+    if body.kind not in CASES and body.kind != OPEN_KIND:
         raise HTTPException(422, "정답 상황을 선택해 주세요.")
     row = con.execute("SELECT * FROM kiosk_runs WHERE id=?", (str(rid),)).fetchone()
     if not row or row["status"] not in ("통과","실패","검토"):
         raise HTTPException(409, "평가가 끝난 사례를 선택해 주세요.")
     if normalize(row["text"]) in RESERVED:
         raise HTTPException(422, "전후 비교 전용 문장은 승인 사례에 추가할 수 없습니다.")
-    spec = case_spec(body.kind, get_menus()["items"])
     detail = json.loads(row["detail"])
-    if body.kind == row["kind"] and "expected" in detail:
-        spec.update({k: detail[k] for k in ("initial", "expected")})
+    if body.kind == row["kind"] and detail.get("generation"):
+        spec = {k:detail[k] for k in ("initial","expected","intent")}
+    else:
+        if body.kind == OPEN_KIND:
+            raise HTTPException(422, "자유 생성 사례에만 적용할 수 있습니다.")
+        spec = case_spec(body.kind, get_menus()["items"])
+        if body.kind == row["kind"] and "expected" in detail:
+            spec.update({k: detail[k] for k in ("initial", "expected")})
     if body.quantity is not None:
         if body.kind not in ("quantity", "add"):
             raise HTTPException(422, "수량 수정은 주문 추가와 수량 변경 사례에 적용됩니다.")
+        if len(spec["expected"]["cart"]) != 1:
+            raise HTTPException(422, "수량 수정은 장바구니가 한 줄인 사례에 적용됩니다.")
         spec["expected"]["cart"][0]["quantity"] = body.quantity
     if spec["initial"] != detail["initial"]:
         raise HTTPException(422, "기존 장바구니와 일치하는 정답 상황을 선택해 주세요.")
     sample = {"text":row["text"],"before":detail["before"],"expected":spec["expected"],
               "intent":spec["intent"],"guidance":body.feedback,"case":body.kind}
+    if detail.get("generation"):
+        sample["guidance"] = body.feedback or detail.get("reason","")
     key = normalize(row["text"]) + "|" + encode(detail["before"])
     prev = con.execute("SELECT * FROM run_approvals WHERE sample_key=?", (key,)).fetchone()
     if automatic and prev:

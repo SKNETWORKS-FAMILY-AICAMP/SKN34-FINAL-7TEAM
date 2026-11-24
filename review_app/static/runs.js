@@ -10,6 +10,7 @@ async function api(url, body) {
 }
 function options(select, value) {
   select.replaceChildren(...Object.entries(data.cases).map(([k,v])=>new Option(v.title,k)));
+  if(value==='customer')select.add(new Option('손님 자유 상황','customer'));
   if(value) select.value=value;
 }
 const terms = {menu:'메뉴판',review:'주문 확인',temperature:'온도',cart:'장바구니',category:'카테고리',phase:'화면',pending:'추가 질문',dining:'이용 방식',
@@ -34,7 +35,9 @@ function showDetail() {
   if(!r){root.textContent='주문 사례를 실행하면 발화와 장바구니 변화를 볼 수 있습니다.';return;}
   const d=r.detail, names=d.names??{};
   const dl=node('dl','');root.append(dl);
-  field(dl,'상황과 발화',data.cases[r.kind].title+' · '+r.text);
+  field(dl,'상황과 발화',(d.title??data.cases[r.kind]?.title??'손님 자유 상황')+' · '+r.text);
+  if(d.generation)field(dl,'질문 생성',d.generation.model+' · API 응답 '+d.generation.response_id);
+  if(d.rubric)field(dl,'응대 기준 초안',d.rubric);
   field(dl,'주문 전',state(d.before,names));
   field(dl,'기대 결과',state(d.expected,names));
   field(dl,'행동 에이전트',(d.actions??[]).map(a=>terms[a.type]??a.type).join(' → ')||'기록 없음');
@@ -57,7 +60,7 @@ function showDetail() {
   const quantityLabel=node('label','승인할 최종 수량'), qty=node('input','');
   qty.type='number';qty.min=1;qty.max=9;qty.step=1;
   const target=r.approved_example ? JSON.parse(r.approved_example).expected : d.expected;
-  const adjust=()=>{quantityLabel.hidden=!['quantity','add'].includes(kind.value);qty.disabled=quantityLabel.hidden;qty.value=kind.value===(r.approved_kind??r.kind)?target?.cart[0]?.quantity??1:kind.value==='add'?2:1;};
+  const adjust=()=>{quantityLabel.hidden=!['quantity','add'].includes(kind.value)||(kind.value===r.kind&&target?.cart?.length!==1);qty.disabled=quantityLabel.hidden;qty.value=kind.value===(r.approved_kind??r.kind)?target?.cart[0]?.quantity??1:kind.value==='add'?2:1;};
   quantityLabel.append(qty);kind.onchange=adjust;adjust();form.append(label,quantityLabel,feedback,approve);
   form.onsubmit=e=>{e.preventDefault();task(async()=>{await api('/api/runs/'+r.id+'/approve',{kind:kind.value,feedback:comment.value,quantity:qty.disabled?null:Number(qty.value)});},'승인했습니다. 다음 키오스크 주문부터 관련 사례를 참고합니다.');};
   if(needsReview(r)){
@@ -139,7 +142,7 @@ async function task(fn,success){
 function start(parent=null){return task(async()=>{const id=crypto.randomUUID();await api('/api/runs',{id,kind:el('scenario').value,text:el('utterance').value,generate:el('generate').checked,parent});selected=id;},'실행 결과를 저장했습니다.');}
 el('start').onsubmit=e=>{e.preventDefault();start();};
 el('scenario').onchange=()=>{el('utterance').value=data.cases[el('scenario').value].example;};
-el('generate').onchange=()=>{el('utterance').disabled=el('generate').checked;};
+el('generate').onchange=()=>{el('utterance').disabled=el('scenario').disabled=el('generate').checked;};
 const updateList=()=>refresh().catch(e=>el('notice').textContent=e.message);
 el('filter').onchange=()=>{page=1;updateList();};
 el('prev-page').onclick=()=>{page--;updateList();};
