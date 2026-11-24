@@ -55,7 +55,7 @@ HOUSE_PICKS = {
 
 def browse_reply(action, catalog, categories):
     category = action["category"]
-    if category == "전체":
+    if category == "전체" and not action["picks"]:
         names = [c for c in ("커피", "음료", "티", "디저트") if c in categories] or sorted(categories - {"전체"})[:3]
         return (", ".join(names) + " 메뉴가 있어요. 어떤 종류를 보여드릴까요?") if names else "메뉴판을 열었어요."
     available = {item["name"] for item in catalog.values() if category in item.get("categories", [])}
@@ -173,9 +173,10 @@ def validate_plan(actions, catalog, categories, cart=()):
             raise OrderProviderError("invalid_sequence")
         if kind == "show_category" and action["category"] not in categories:
             raise OrderProviderError("invalid_category")
-        if kind == "show_category" and any(key not in catalog or action["category"] not in catalog[key].get("categories", [])
-                                           for key in action["picks"]):
-            raise OrderProviderError("invalid_recommendation")
+        if kind == "show_category":
+            for key in action["picks"]:
+                if key not in catalog or (action["category"] != "전체" and action["category"] not in catalog[key].get("categories", [])):
+                    raise OrderProviderError("invalid_recommendation")
         if kind == "menu_details" and action["menu_id"] not in catalog:
             raise OrderProviderError("invalid_menu")
         if kind == "set_cart_quantity" and action["line_id"] not in line_ids:

@@ -106,7 +106,7 @@ def compare(body: Request):
     if not examples:
         raise HTTPException(409,"주문 사례를 먼저 한 건 승인해 주세요.")
     report={"id":rid,"version":SUITE_VERSION,"snapshot":hashlib.sha256(review.encode(examples).encode()).hexdigest()[:12],
-            "model":review.os.environ.get("CAIFE_OPENAI_ORDER_MODEL","gpt-5.4-mini"),
+            "model":review.review_model("action_generator"),
             "approved":len(examples),"planned":len(keys),"status":"진행 중","results":[],"summary":{}}
     with closing(review.db()) as con, con:
         if not con.execute("INSERT OR IGNORE INTO paired_evaluations VALUES (?,?)",(rid,review.encode(report))).rowcount:

@@ -104,11 +104,13 @@ def agent(run_id, role, instructions, payload, fields, max_output=350):
             "instructions": instructions, "input": encode(payload), "max_output_tokens": max_output,
             "text": {"format": {"type": "json_schema", "name": role, "strict": True, "schema": schema}}}
     if data["model"].startswith("gpt-5.4"):
-        data["reasoning"] = {"effort": "none"}
+        data["reasoning"] = {"effort": "medium"}
+        # The Responses API counts reasoning and visible JSON in the same limit.
+        data["max_output_tokens"] += 2400
     before_request(data)
     request = Request("https://api.openai.com/v1/responses", data=encode(data).encode(), headers={
         "Authorization": "Bearer " + key, "Content-Type": "application/json"})
-    with urlopen(request, timeout=30) as response:
+    with urlopen(request, timeout=120) as response:
         document = json.load(response)
     meter(run_id, role, document)
     if document.get("status") != "completed":

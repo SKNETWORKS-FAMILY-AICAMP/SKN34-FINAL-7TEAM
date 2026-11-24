@@ -9,6 +9,13 @@ from urllib.request import Request, urlopen
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
+DEFAULT_MODEL = "gpt-5.4"
+
+
+def order_model():
+    return os.environ.get("CAIFE_OPENAI_ORDER_MODEL") or DEFAULT_MODEL
+
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -122,7 +129,7 @@ class OrderProviderError(Exception):
 
 def decide_order(key, payload):
     body = {
-        "model": os.environ.get("CAIFE_OPENAI_ORDER_MODEL", "gpt-5.4-mini"),
+        "model": order_model(),
         "input": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         "instructions": INSTRUCTIONS,
         "text": {"format": {"type": "json_schema", "name": "caife_order", "strict": True, "schema": response_schema()}},
@@ -130,7 +137,8 @@ def decide_order(key, payload):
         "store": False,
     }
     if body["model"].startswith("gpt-5.4"):
-        body["reasoning"] = {"effort": "none"}
+        body["reasoning"] = {"effort": "low"}
+        body["max_output_tokens"] = 1800
     else:
         body["temperature"] = 0
     before_request(body)
@@ -138,7 +146,7 @@ def decide_order(key, payload):
         "Authorization": f"Bearer {key}", "Content-Type": "application/json",
     }, data=json.dumps(body, ensure_ascii=False).encode("utf-8"))
     try:
-        with urlopen(request, timeout=9) as response:
+        with urlopen(request, timeout=20) as response:
             document = json.load(response)
         record_response(document)
         if document.get("status") != "completed":

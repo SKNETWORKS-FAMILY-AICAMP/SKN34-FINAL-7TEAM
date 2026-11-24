@@ -3,7 +3,7 @@ services:
     build: ./backend
     environment:
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
-      CAIFE_OPENAI_ORDER_MODEL: "${CAIFE_OPENAI_ORDER_MODEL:-gpt-5.4-mini}"
+      CAIFE_OPENAI_ORDER_MODEL: "${CAIFE_OPENAI_ORDER_MODEL:-gpt-5.4}"
       CAIFE_MENU_DATA_FILE: /app/data/menus/mega/mega_menu.json
       CAIFE_STORE_FACTS_FILE: /app/data/store/store.facts.json
       CAIFE_REVIEW_DB: /app/review_data/reviews.sqlite3
@@ -38,8 +38,8 @@ services:
       context: ./review_app
     environment:
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
-      CAIFE_OPENAI_ORDER_MODEL: "${CAIFE_OPENAI_ORDER_MODEL:-gpt-5.4-mini}"
-      CAIFE_QUESTION_MODEL: "${CAIFE_QUESTION_MODEL:-gpt-5.4-mini}"
+      CAIFE_OPENAI_ORDER_MODEL: "${CAIFE_OPENAI_ORDER_MODEL:-gpt-5.4}"
+      CAIFE_QUESTION_MODEL: "${CAIFE_QUESTION_MODEL:-gpt-5.4}"
       CAIFE_JUDGE_MODEL: "${CAIFE_JUDGE_MODEL:-gpt-5.4}"
       CAIFE_PROJECT_ROOT: /app
       CAIFE_REVIEW_DB: /app/review_data/reviews.sqlite3

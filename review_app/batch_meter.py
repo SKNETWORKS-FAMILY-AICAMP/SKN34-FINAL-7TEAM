@@ -6,6 +6,7 @@ from contextvars import ContextVar
 from contextlib import closing, contextmanager
 
 from store import connect
+from backend.app.openai_order import DEFAULT_MODEL, order_model
 
 # Nanodollars per token, standard input / cached input / output.
 RATES = {
@@ -18,10 +19,10 @@ _current_job = ContextVar("review_batch", default=None)
 
 def review_model(role):
     if role == "supervisor":
-        return os.environ.get("CAIFE_JUDGE_MODEL", "gpt-5.4")
+        return os.environ.get("CAIFE_JUDGE_MODEL") or DEFAULT_MODEL
     if role == "question_generator":
-        return os.environ.get("CAIFE_QUESTION_MODEL", "gpt-5.4-mini")
-    return os.environ.get("CAIFE_OPENAI_ORDER_MODEL", "gpt-5.4-mini")
+        return os.environ.get("CAIFE_QUESTION_MODEL") or DEFAULT_MODEL
+    return order_model()
 
 
 def price_nanodollars(model, inputs, outputs, cached):

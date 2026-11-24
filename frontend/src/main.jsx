@@ -400,7 +400,7 @@ function App() {
     const controller = new AbortController();
     assistantRequest.current = controller;
     setVoicePhase('thinking');
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(() => controller.abort(), 23000);
     try {
       const result = await getOrderDecision(turn, controller.signal);
       if (assistantRequest.current !== controller) return;

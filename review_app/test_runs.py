@@ -18,6 +18,29 @@ class OrderRunTest(unittest.TestCase):
         self.enterContext(patch.object(store, "DB_PATH", Path(folder.name) / "runs.sqlite3"))
         self.enterContext(patch.dict(os.environ, OPENAI_API_KEY="test-only"))
 
+    def test_full_menu_recommendation_accepts_known_items_across_categories(self):
+        from backend.app.assistant_turn import browse_reply, validate_plan
+        from backend.app.openai_order import OrderProviderError
+        catalog = {"a":{"name":"홍차","categories":["티"]}, "b":{"name":"에스프레소","categories":["커피"]}}
+        categories = {"전체", "티", "커피"}
+        action = {"type":"show_category","category":"전체","picks":["a","b"]}
+        validate_plan([action], catalog, categories)
+        self.assertIn("홍차", browse_reply(action, catalog, categories))
+        self.assertIn("에스프레소", browse_reply(action, catalog, categories))
+        for invalid in ({**action,"category":"커피"}, {**action,"picks":["없는 메뉴"]}):
+            with self.assertRaises(OrderProviderError):
+                validate_plan([invalid], catalog, categories)
+
+    def test_full_model_is_the_default_for_all_three_roles(self):
+        from backend.app.openai_order import order_model
+        with patch.dict(os.environ, clear=True):
+            for role in ("question_generator", "action_generator", "supervisor"):
+                self.assertEqual(review.review_model(role), "gpt-5.4")
+            self.assertEqual(order_model(), "gpt-5.4")
+            os.environ["CAIFE_OPENAI_ORDER_MODEL"] = "custom-order-model"
+            self.assertEqual(review.review_model("action_generator"), order_model())
+            self.assertEqual(review.review_model("supervisor"), "gpt-5.4")
+
     def test_execution_approval_training_and_rerun(self):
         quantity = 3
 

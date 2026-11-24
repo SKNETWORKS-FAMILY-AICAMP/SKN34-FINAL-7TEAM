@@ -106,7 +106,7 @@ npm run dev
 
 ## 주문 도우미 연동
 
-키오스크는 음성 인식 결과, 최근 대화와 현재 주문 상태를 `POST /api/assistant/turn`으로 보냅니다. 서버에 `OPENAI_API_KEY`가 설정되어 있으면 GPT가 매장 메뉴를 보고 허용된 주문 동작을 제안합니다. 서버는 메뉴와 옵션을 검증하고, 키오스크는 기존 장바구니 코드로 가격을 계산하고 화면을 바꿉니다. 등록 정보 문의는 기존 자료로 답하며 GPT에 매장 안내 원문을 전달하지 않습니다. 응답의 `source: "openai"`로 GPT 경로를 구분합니다. 키가 없으면 기존 규칙으로 동작하고, 호출 실패 시 주문을 변경하지 않고 터치 선택을 안내합니다. 모델은 `CAIFE_OPENAI_ORDER_MODEL`(기본 `gpt-4.1-mini`)로 설정합니다.
+키오스크는 음성 인식 결과, 최근 대화와 현재 주문 상태를 `POST /api/assistant/turn`으로 보냅니다. 서버에 `OPENAI_API_KEY`가 설정되어 있으면 GPT가 매장 메뉴를 보고 허용된 주문 동작을 제안합니다. 서버는 메뉴와 옵션을 검증하고, 키오스크는 기존 장바구니 코드로 가격을 계산하고 화면을 바꿉니다. 등록 정보 문의는 기존 자료로 답하며 GPT에 매장 안내 원문을 전달하지 않습니다. 응답의 `source: "openai"`로 GPT 경로를 구분합니다. 키가 없으면 기존 규칙으로 동작하고, 호출 실패 시 주문을 변경하지 않고 터치 선택을 안내합니다. 모델은 `CAIFE_OPENAI_ORDER_MODEL`(기본 `gpt-5.4`)로 설정합니다.
 
 검색은 `data/menus/mega/processed_v2`의 `menus.normalized.json`과 `menus.aliases.json`, 그리고 `data/store/store.facts.json`을 사용합니다. 경로는 `CAIFE_MENU_FACTS_DIR`과 `CAIFE_STORE_FACTS_FILE`로 변경할 수 있습니다. 자료 생성은 [전처리 안내](scripts/preprocessing/README.md)를 참고하세요. 영양 정보를 찾지 못하면 확인이 어렵다고 안내하며, 가상 매장 정보는 공개 설정이 적용된 항목만 사용합니다.
 
