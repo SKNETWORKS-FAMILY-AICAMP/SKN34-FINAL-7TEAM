@@ -20,12 +20,14 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts/preprocessing"))
 from backend.app.assistant_turn import OrderAssistantTurn, assistant_turn
 from backend.app.main import get_menus
-from backend.app.provider_usage import observe_usage
+from backend.app.provider_usage import observe_usage, before_request
+from batch_meter import settle, price_nanodollars, review_model
 from backend.app.review_feedback import feedback_scope
 from holdout import RESERVED
 
 router = APIRouter(prefix="/api/runs")
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS pending_model_updates(run_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS triage_log(
  run_id TEXT PRIMARY KEY, disposition TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS paired_evaluations(id TEXT PRIMARY KEY, report TEXT NOT NULL);
@@ -37,6 +39,7 @@ CREATE TABLE IF NOT EXISTS review_gpt_usage(
  response_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, role TEXT NOT NULL,
  input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, total_tokens INTEGER NOT NULL,
  recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_reviews_usage_run ON review_gpt_usage(run_id);
 CREATE TABLE IF NOT EXISTS review_gpt_prices(
  response_id TEXT PRIMARY KEY, model TEXT NOT NULL, cached_input INTEGER, nanodollars INTEGER);
 CREATE TABLE IF NOT EXISTS run_approvals(
@@ -70,13 +73,6 @@ class Approval(BaseModel):
     feedback: str = Field(default="", max_length=600)
 
 
-def price_nanodollars(model, inputs, outputs, cached):
-    # Standard text rates for gpt-4.1-mini: $0.40 / $0.10 cached / $1.60 output per million.
-    if model not in ("gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"):
-        return None
-    return (inputs - (cached or 0)) * 400 + (cached or 0) * 100 + outputs * 1600
-
-
 def meter(run_id, role, document):
     usage = document.get("usage")
     if not isinstance(usage, dict) or not document.get("id"):
@@ -89,22 +85,26 @@ def meter(run_id, role, document):
             (response_id,run_id,role,input_tokens,output_tokens,total_tokens) VALUES (?,?,?,?,?,?)""",
                     (document["id"], run_id, role, *numbers))
         if inserted.rowcount:
-            model = document.get("model") or os.environ.get("CAIFE_OPENAI_ORDER_MODEL", "gpt-4.1-mini")
+            model = document.get("model") or review_model(role)
             cached = (usage.get("input_tokens_details") or {}).get("cached_tokens")
             if type(cached) is not int or not 0 <= cached <= numbers[0]:
                 cached = None
             cost = price_nanodollars(model, numbers[0], numbers[1], cached)
             con.execute("INSERT INTO review_gpt_prices VALUES (?,?,?,?)", (document["id"],model,cached,cost))
+            settle(con, cost)
 
 
-def agent(run_id, role, instructions, payload, fields):
+def agent(run_id, role, instructions, payload, fields, max_output=350):
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not key:
         raise ValueError("리뷰 서비스에 GPT API 키가 설정되어 있지 않습니다.")
     schema = {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
-    data = {"model": os.environ.get("CAIFE_OPENAI_ORDER_MODEL", "gpt-4.1-mini"), "store": False,
-            "instructions": instructions, "input": encode(payload), "max_output_tokens": 350,
+    data = {"model": review_model(role), "store": False,
+            "instructions": instructions, "input": encode(payload), "max_output_tokens": max_output,
             "text": {"format": {"type": "json_schema", "name": role, "strict": True, "schema": schema}}}
+    if data["model"].startswith("gpt-5.4"):
+        data["reasoning"] = {"effort": "none"}
+    before_request(data)
     request = Request("https://api.openai.com/v1/responses", data=encode(data).encode(), headers={
         "Authorization": "Bearer " + key, "Content-Type": "application/json"})
     with urlopen(request, timeout=30) as response:
@@ -131,23 +131,51 @@ def saved(row):
 
 
 @router.get("")
-def dashboard():
+def dashboard(view: str = "", page: int = 1):
+    join = """FROM kiosk_runs r LEFT JOIN run_approvals a ON a.run_id=r.id
+              LEFT JOIN triage_log t ON t.run_id=r.id"""
+    pending = "(t.disposition='검토 대기' OR (t.disposition IS NULL AND a.run_id IS NULL AND r.status='검토'))"
     with closing(db()) as con:
-        runs = [saved(r) for r in con.execute("""SELECT r.*,a.feedback,a.example AS approved_example,a.kind AS approved_kind,a.model_id,t.disposition,t.note AS triage_note
-          FROM kiosk_runs r LEFT JOIN run_approvals a ON a.run_id=r.id LEFT JOIN triage_log t ON t.run_id=r.id ORDER BY r.rowid DESC""")]
-        tokens = [dict(r) for r in con.execute("""SELECT run_id,role,SUM(input_tokens) AS input,
+        args = []
+        where = ""
+        if view == "내 검토 대기":
+            where = " WHERE " + pending
+        elif view and view != "전체":
+            where = " WHERE r.status=?"
+            args.append(view)
+        matched = con.execute("SELECT COUNT(*) " + join + where, args).fetchone()[0]
+        last_page = max(1, (matched+49)//50)
+        page = min(last_page,max(page,1))
+        limit = " LIMIT 50 OFFSET ?" if view else ""
+        runs = [saved(r) for r in con.execute("""SELECT r.*,a.feedback,a.example AS approved_example,
+                a.kind AS approved_kind,a.model_id,t.disposition,t.note AS triage_note """+join+where+
+                " ORDER BY r.rowid DESC"+limit,args+([50*(page-1)] if view else []))]
+        aggregates = """SUM(input_tokens) AS input,
             SUM(CASE WHEN p.response_id IS NULL THEN input_tokens*400 + output_tokens*1600
                 ELSE p.nanodollars END) AS nanodollars,
             SUM(CASE WHEN p.response_id IS NOT NULL AND p.nanodollars IS NULL THEN 1 ELSE 0 END) AS unpriced,
             SUM(CASE WHEN p.cached_input IS NULL THEN 1 ELSE 0 END) AS cache_unknown,
-            SUM(output_tokens) AS output,SUM(total_tokens) AS total FROM review_gpt_usage LEFT JOIN review_gpt_prices p USING(response_id) GROUP BY run_id,role""")]
+            SUM(output_tokens) AS output,SUM(total_tokens) AS total"""
+        usage_source = " FROM review_gpt_usage u LEFT JOIN review_gpt_prices p USING(response_id)"
+        ids = [r["id"] for r in runs]
+        scope = " WHERE run_id IN ("+",".join("?" for _ in ids)+")" if ids else " WHERE 0"
+        tokens = [dict(r) for r in con.execute("SELECT run_id,role,"+aggregates+usage_source+
+                   (scope if view else "")+" GROUP BY run_id,role", ids if view else [])]
+        usage_total = dict(con.execute("SELECT "+aggregates+usage_source).fetchone())
+        counts = dict(con.execute("SELECT status,COUNT(*) FROM kiosk_runs GROUP BY status"))
+        waiting = con.execute("SELECT COUNT(*) "+join+" WHERE "+pending).fetchone()[0]
         model = con.execute("SELECT id,report FROM run_models ORDER BY id DESC LIMIT 1").fetchone()
     return {"cases": {k: {"title":v[0], "example":v[1]} for k,v in CASES.items()}, "runs":runs,
+            "counts":counts,"waiting":waiting,"page":page,"last_page":last_page,"usage_total":usage_total,
             "usage":tokens, "model": {"id":model["id"], **json.loads(model["report"])} if model else None}
 
 
 @router.post("")
 def execute(body: Execution):
+    return execute_case(body)
+
+
+def execute_case(body, spec_override=None, bulk=False):
     rid = str(body.id)
     if body.kind not in CASES:
         raise HTTPException(422, "지원하지 않는 상황입니다.")
@@ -160,6 +188,9 @@ def execute(body: Execution):
             if not parent:
                 raise HTTPException(404, "이전 실행을 찾지 못했습니다.")
             approval = con.execute("SELECT * FROM run_approvals WHERE run_id=?", (str(body.parent),)).fetchone()
+            prior = json.loads(parent["detail"])
+            if "initial" in prior:
+                spec_override = {k:prior[k] for k in ("initial","expected","names","example","intent","title")}
             body.kind = approval["kind"] if approval else parent["kind"]
             text = parent["text"]
             body.generate = False
@@ -172,7 +203,7 @@ def execute(body: Execution):
     status = "오류"
     try:
         items = get_menus()["items"]
-        spec = case_spec(body.kind, items)
+        spec = spec_override or case_spec(body.kind, items)
         if revised_expected:
             spec["expected"] = revised_expected
         detail.update(spec)
@@ -225,7 +256,7 @@ def execute(body: Execution):
             if status == "통과":
                 con.execute("SAVEPOINT auto_publish")
                 try:
-                    result = save_approval(con, body.id, Approval(kind=body.kind), automatic=True)
+                    result = save_approval(con, body.id, Approval(kind=body.kind), automatic=True, bulk=bulk)
                     route = result.get("route","자동 승인")
                     note = ""
                 except HTTPException as exc:
@@ -255,7 +286,7 @@ def approve(rid: UUID, body: Approval):
         return result
 
 
-def save_approval(con, rid, body, automatic=False):
+def save_approval(con, rid, body, automatic=False, bulk=False):
     from run_training import normalize, retrain
     if body.kind not in CASES:
         raise HTTPException(422, "정답 상황을 선택해 주세요.")
@@ -266,8 +297,8 @@ def save_approval(con, rid, body, automatic=False):
         raise HTTPException(422, "전후 비교 전용 문장은 승인 사례에 추가할 수 없습니다.")
     spec = case_spec(body.kind, get_menus()["items"])
     detail = json.loads(row["detail"])
-    if automatic:
-        spec["expected"] = detail["expected"]
+    if body.kind == row["kind"] and "expected" in detail:
+        spec.update({k: detail[k] for k in ("initial", "expected")})
     if body.quantity is not None:
         if body.kind not in ("quantity", "add"):
             raise HTTPException(422, "수량 수정은 주문 추가와 수량 변경 사례에 적용됩니다.")
@@ -288,14 +319,22 @@ def save_approval(con, rid, body, automatic=False):
     # A rerun is another observation of the same training example.
     con.execute("DELETE FROM run_approvals WHERE sample_key=? OR run_id=?", (key,str(rid)))
     if spec["intent"]:
-        for other in con.execute("SELECT text,intent FROM run_approvals WHERE intent IS NOT NULL"):
-            if normalize(other["text"]) == normalize(row["text"]) and other["intent"] != spec["intent"]:
-                raise HTTPException(422, "같은 문장에 서로 다른 의도 라벨이 있습니다.")
+        prefix = normalize(row["text"])
+        conflict = con.execute("""SELECT 1 FROM run_approvals WHERE sample_key>=? AND sample_key<?
+                                  AND intent!=? LIMIT 1""", (prefix+"|",prefix+"}",spec["intent"])).fetchone()
+        if conflict:
+            raise HTTPException(422, "같은 문장에 서로 다른 의도 라벨이 있습니다.")
     con.execute("INSERT INTO run_approvals(run_id,text,intent,kind,feedback,sample_key,example,model_id) VALUES (?,?,?,?,?,?,?,NULL)",
                 (str(rid),row["text"],spec["intent"],body.kind,body.feedback,key,encode(sample)))
     try:
         model = con.execute("SELECT MAX(id) FROM run_models").fetchone()[0]
-        if spec["intent"] or (prev and prev["intent"]):
+        if bulk and spec["intent"]:
+            from run_training import training_inputs
+            if normalize(row["text"]) in training_inputs()[2]:
+                raise HTTPException(422, "평가 전용 문장입니다.")
+            con.execute("INSERT OR IGNORE INTO pending_model_updates VALUES (?)", (str(rid),))
+            model = None
+        elif spec["intent"] or (prev and prev["intent"]):
             retrain(con)
             model = con.execute("SELECT MAX(id) FROM run_models").fetchone()[0]
         else:

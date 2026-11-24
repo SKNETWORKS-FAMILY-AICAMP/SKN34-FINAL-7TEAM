@@ -13,3 +13,8 @@ aside .panel + .panel,main>.panel {margin-top:16px}
 #notice:empty {display:none}
 .panel>h2 {margin-bottom:12px}
 @media(max-width:720px){.workspace{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}}
+
+#auto-form {display:grid;grid-template-columns:repeat(2,minmax(110px,1fr)) auto;gap:16px;align-items:end}
+#auto-form .button {min-height:42px}
+#auto-state {margin:12px 0 4px;font-weight:650}
+@media (max-width:620px) {#auto-form {grid-template-columns:1fr 1fr} #auto-start {grid-column:1/-1}}

@@ -1,7 +1,7 @@
 const el = id => document.getElementById(id);
 const node = (tag, value) => { const e = document.createElement(tag); e.textContent = value; return e; };
 const field = (dl, title, value) => dl.append(node('dt',title),node('dd',value));
-let data, selected, busy = false;
+let data, selected, activeJob, page = 1, busy = false;
 async function api(url, body) {
   const res = await fetch(url, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
   const value = await res.json();
@@ -50,7 +50,7 @@ function showDetail() {
   if(r.approved_example)field(dl,'승인한 정답',state(JSON.parse(r.approved_example).expected,names));
   field(dl,'처리 결과',r.disposition??(r.approved_kind?'사용자 승인':'이전 기록'));
   if(r.triage_note)field(dl,'처리 사유',r.triage_note);
-  if(r.approved_kind)field(dl,'승인 결과',r.model_id?'의도 모델 #'+r.model_id+' · 정답 사례 저장':'대화 평가용 정답 사례 저장');
+  if(r.approved_kind)field(dl,'승인 결과',r.model_id?'의도 모델 #'+r.model_id+' · 정답 사례 저장':JSON.parse(r.approved_example).intent?'정답 사례 저장 · 묶음 재학습 대상':'대화 평가용 정답 사례 저장');
   const form=node('form',''), label=node('label','정답 상황'), kind=node('select','');options(kind,r.approved_kind??r.kind);label.append(kind);
   const feedback=node('label','감독 의견'), comment=node('textarea','');comment.maxLength=600;comment.value=r.feedback??'';feedback.append(comment);
   const approve=node('button','정답 승인 및 학습 반영');approve.className='button primary';
@@ -71,9 +71,12 @@ function showDetail() {
 }
 function needsReview(r){return r.disposition==='검토 대기'||(!r.disposition&&!r.approved_kind&&r.status==='검토');}
 function draw(){
-  const completed=data.runs.filter(r=>['통과','실패','검토'].includes(r.status));
-  const passed=completed.filter(r=>r.status==='통과').length;
-  const values=[['내 검토 대기',data.runs.filter(needsReview).length+'건'],['실행',data.runs.length+'건'],['통과율',completed.length?Math.round(100*passed/completed.length)+'%':'—'],['실패 / 검토', ['실패','검토'].map(k=>completed.filter(r=>r.status===k).length).join(' / ')],['누적 예상 비용',cost(data.usage)],['기록된 GPT 토큰',data.usage.reduce((a,b)=>a+b.total,0).toLocaleString()]];
+  const counts=data.counts, passed=counts['통과']??0, failed=counts['실패']??0, review=counts['검토']??0;
+  const completed=passed+failed+review;
+  const values=[['내 검토 대기',data.waiting+'건'],['실행',Object.values(counts).reduce((a,b)=>a+b,0)+'건'],['통과율',completed?Math.round(100*passed/completed)+'%':'—'],['실패 / 검토',failed+' / '+review],['누적 예상 비용',cost(data.usage_total.total?[data.usage_total]:[])],['기록된 GPT 토큰',(data.usage_total.total??0).toLocaleString()]];
+  page=data.page;
+  el('page').textContent=page+' / '+data.last_page;
+  el('prev-page').disabled=page<=1;el('next-page').disabled=page>=data.last_page;
   el('metrics').replaceChildren(...values.map(([k,v])=>{const n=node('div',k);n.append(node('strong',v));return n;}));
   const priority={실패:0,검토:1,오류:2};
   const list=data.runs.filter(r=>el('filter').value==='내 검토 대기'?needsReview(r):el('filter').value==='전체'||r.status===el('filter').value).sort((a,b)=>(priority[a.status]??3)-(priority[b.status]??3));
@@ -86,7 +89,7 @@ function draw(){
   if(m){const link=node('a','학습한 모델 내려받기');link.href='/api/runs/models/'+m.id;el('training').append(document.createElement('br'),link);}
 }
 async function refresh(){
-  const [runs, comparisons]=await Promise.all([api('/api/runs'),api('/api/comparisons')]);
+  const [runs, comparisons]=await Promise.all([api('/api/runs?view='+encodeURIComponent(el('filter').value)+'&page='+page),api('/api/comparisons')]);
   data=runs;draw();
   const select=el('comparison-case');
   if(!select.length){
@@ -137,5 +140,24 @@ function start(parent=null){return task(async()=>{const id=crypto.randomUUID();a
 el('start').onsubmit=e=>{e.preventDefault();start();};
 el('scenario').onchange=()=>{el('utterance').value=data.cases[el('scenario').value].example;};
 el('generate').onchange=()=>{el('utterance').disabled=el('generate').checked;};
-el('filter').onchange=draw;
+const updateList=()=>refresh().catch(e=>el('notice').textContent=e.message);
+el('filter').onchange=()=>{page=1;updateList();};
+el('prev-page').onclick=()=>{page--;updateList();};
+el('next-page').onclick=()=>{page++;updateList();};
+async function jobStatus(){
+  const status=await api('/api/automatic'), job=status.job; activeJob=job;
+  el('auto-models').textContent=Object.entries(status.models).map(([role,model])=>terms[role]+' · '+model).join(' / ');
+  const running=job?.state==='실행 중';
+  el('auto-start').disabled=Boolean(running||job?.reserved);
+  el('auto-stop').hidden=!running;
+  el('auto-close').hidden=!(job?.reserved && !running && !job.current_run && job.state!=='사용자 중지');
+  el('auto-state').textContent=job ? job.state+' · 평가 '+job.evaluated+' / '+job.target+'건 · 중복·시험 문장 제외 '+job.duplicates+'건 · 이번 작업 예상 비용 '+cost([{nanodollars:job.spent}])+' / 한도 '+(job.budget/1e9).toFixed(2)+'달러'+(job.reserved?' · 호출 예약액 최대 '+(job.reserved/1e9).toFixed(4)+'달러':'') : '자동 실행 대기';
+}
+el('auto-form').onsubmit=e=>{e.preventDefault();task(async()=>{await api('/api/automatic',{target:Number(el('auto-count').value),budget_cents:Math.round(Number(el('auto-budget').value)*100)});await jobStatus();},'자동 평가를 시작했습니다.');};
+el('auto-stop').onclick=()=>task(async()=>{await api('/api/automatic/'+activeJob.id+'/stop',{});await jobStatus();},'새 호출을 중지했습니다.');
+el('auto-close').onclick=()=>task(async()=>{await api('/api/automatic/'+activeJob.id+'/settle',{});await jobStatus();},'최대 예약액으로 정산했습니다.');
+setInterval(async()=>{try{const previous=activeJob;await jobStatus();
+  if((activeJob?.evaluated!==previous?.evaluated||activeJob?.state!==previous?.state)&&!busy&&!el('detail').contains(document.activeElement))await refresh();
+}catch(e){el('notice').textContent=e.message;}},5000);
+await jobStatus().catch(e=>el('notice').textContent=e.message);
 try{await refresh();options(el('scenario'));el('scenario').onchange();}catch(e){el('notice').textContent=e.message;}

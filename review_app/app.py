@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from run_review import db, router as run_router
 from comparisons import router as comparison_router
+import automatic
 from backend.app.review_feedback import normalized
 from holdout import RESERVED
 from store import ACTIONS, approved_jsonl, connect, get_reviews, load_questions, save_review
@@ -20,6 +21,7 @@ static_dir = Path(__file__).with_name("static")
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(run_router)
 app.include_router(comparison_router)
+app.include_router(automatic.router)
 
 
 @app.on_event("startup")
@@ -29,6 +31,10 @@ def register_training_keys():
         con.execute("DELETE FROM review_training_keys")
         con.executemany("INSERT INTO review_training_keys VALUES (?)",
                         [(r["key"],) for r in rows if r["split"] == "train"])
+    automatic.initialize()
+    automatic.wake()
+
+
 app.mount("/assets", StaticFiles(directory=static_dir), name="assets")
 
 

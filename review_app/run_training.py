@@ -20,7 +20,11 @@ def normalize(text):
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).casefold())
 
 
-def retrain(con):
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def training_inputs():
     base = ROOT / "data/intents/processed"
     def rows(split):
         return [json.loads(s) for s in (base / f"{split}.jsonl").read_text(encoding="utf-8-sig").splitlines() if s]
@@ -31,6 +35,11 @@ def retrain(con):
     diagnostics = list(probes) + [(k, t) for k, texts in FRESH_CASES.items() for t in texts]
     protected.update(normalize(t) for _, t in diagnostics)
     labels = {r["intent"] for r in train}
+    return train, test, protected, diagnostics, labels
+
+
+def retrain(con):
+    train, test, protected, diagnostics, labels = training_inputs()
     by_text = {normalize(r["text"]): (r["text"], r["intent"]) for r in train}
     accepted = list(con.execute("SELECT text,intent FROM run_approvals WHERE intent IS NOT NULL"))
     for text, intent in accepted:

@@ -21,3 +21,29 @@ def case_spec(kind, items):
     return {"title": title, "example": example, "intent": label,
             "initial": [{"id": item["id"], "quantity": before}] if before else [],
             "expected": expected, "names": {i["id"]: i["name"] for i in [item]}}
+
+def varied_case(kind, items, serial):
+    """Keep the answer independent of the generated customer's wording."""
+    from random import Random
+    spec = case_spec(kind, items)
+    if kind not in ("add", "quantity", "remove"):
+        return spec
+    rng = Random(serial)
+    choices = sorted((i for i in items if i.get("temperature") in ("HOT", "ICE")
+                      and i.get("price") and i.get("id")), key=lambda i: i["id"])
+    if not choices:
+        return spec
+    item = rng.choice(choices)
+    name = ("아이스 " if item["temperature"] == "ICE" else "뜨거운 ") + item["name"]
+    before = 0 if kind == "add" else rng.randint(2, 5)
+    after = rng.randint(1, before - 1) if kind == "quantity" else rng.randint(1, 5) if kind == "add" else 0
+    spec["initial"] = [{"id": item["id"], "quantity": before}] if before else []
+    spec["expected"]["cart"] = [{"id": item["id"], "quantity": after, "options": []}] if after else []
+    spec["names"] = {item["id"]: item["name"]}
+    if kind == "add":
+        spec["example"] = f"{name} {after}잔 주세요."
+    elif kind == "quantity":
+        spec["example"] = f"담은 {name} {before}잔을 {after}잔으로 줄여 주세요."
+    else:
+        spec["example"] = f"담은 {name} 전부 빼 주세요."
+    return spec

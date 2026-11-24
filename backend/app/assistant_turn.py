@@ -101,6 +101,7 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
         by_id = {item["id"]: item for item in catalog}
         categories = {"전체"} | {category for item in catalog for category in item.get("categories", [])}
         options = {}
+        option_sets = {}
         menu_rows = []
         for item in catalog:
             option_ids = []
@@ -108,15 +109,17 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
                 for choice in group["choices"]:
                     options[choice["id"]] = choice["label"]
                     option_ids.append(choice["id"])
-            menu_rows.append([item["id"], item["name"], item.get("temperature"), option_ids, item.get("categories", [])])
+            option_key = tuple(option_ids)
+            option_index = option_sets.setdefault(option_key, len(option_sets))
+            menu_rows.append([item["id"], item["name"], item.get("temperature"), option_index, item.get("categories", [])])
 
         try:
             examples = select_examples(turn.transcript, state, history)
             plan = decide_order(key, {
+                "categories": sorted(categories), "menu_fields": ["menu_id", "name", "temperature", "option_set_index", "categories"],
+                "menus": menu_rows, "option_sets": list(option_sets), "option_labels": options,
                 **({"approved_examples": examples} if examples else {}),
                 "transcript": turn.transcript, "history": history, "state": state,
-                "categories": sorted(categories), "menu_fields": ["menu_id", "name", "temperature", "option_ids", "categories"],
-                "menus": menu_rows, "option_labels": options,
                 "matched_menu_ids": [item["menu_id"] for item in evidence["menus"]],
                 "registered_information_available": action is not None,
             })
