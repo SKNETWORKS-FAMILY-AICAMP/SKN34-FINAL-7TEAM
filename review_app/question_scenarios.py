@@ -1,5 +1,6 @@
 """Create new customer situations and utterances with the question agent."""
 from random import SystemRandom
+from time import perf_counter
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -56,12 +57,14 @@ def make_questions(agent, run_id, items, size, recent=()):
                             "initial":cart, "expected":cart})
     payload = {"질문 수":size,"최근 생성 주제":list(recent),
                "참고 메뉴":[[idx+1,m["name"],m.get("temperature"),list(allowed[idx])] for idx,m in enumerate(menu)]}
+    started = perf_counter()
     result = agent(run_id,"question_generator",PROMPT,payload,
                    {"scenarios":{"type":"array","items":fields}},max_output=550*size+150)
+    elapsed_ms = round((perf_counter() - started) * 1000)
     drafts = result.get("scenarios")
     if not isinstance(drafts,list) or len(drafts)!=size:
         raise ValueError("API가 요청한 개수의 질문을 반환하지 않았습니다.")
-    source = result["generation_receipt"]
+    source = {**result["generation_receipt"], "batch_size": size, "elapsed_ms": elapsed_ms}
     entries = []
     for raw in drafts:
         draft = Scenario.model_validate(raw)

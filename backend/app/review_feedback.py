@@ -63,6 +63,11 @@ CUES = (
 )
 
 
+def cart_signature(lines):
+    return sorted((row.get("menu_id") or row.get("id") or "", row.get("quantity", 0),
+                   tuple(sorted(row.get("option_ids") or row.get("options") or []))) for row in lines)
+
+
 def select_examples(text, state, history):
     rows = _snapshot.get()
     if rows is None:
@@ -87,11 +92,12 @@ def select_examples(text, state, history):
         before = row.get("before", {})
         if before:
             score += .16 * (bool(before.get("cart")) == bool(state["cart"]))
+            score += .35 * (cart_signature(before.get("cart", [])) == cart_signature(state["cart"]))
             score += .1 * (before.get("phase") == state["phase"])
         score += .1 * len(context & features) / max(1,len(context | features))
-        ranked.append((score,row))
-    selected = [row for _, row in sorted(ranked,key=lambda pair:-pair[0])[:3]]
+        ranked.append((score, row.get("authority") == "human", row))
+    selected = [row for _, _, row in sorted(ranked, key=lambda hit: (hit[0], hit[1]), reverse=True)[:3]]
     if _trace.get() is not None:
         _trace.get().extend(row["id"] for row in selected)
-    return [{k:(v[:500] if isinstance(v,str) else v) for k,v in row.items() if k != "id"}
+    return [{k:(v[:600] if isinstance(v,str) else v) for k,v in row.items() if k != "id"}
             for row in selected]

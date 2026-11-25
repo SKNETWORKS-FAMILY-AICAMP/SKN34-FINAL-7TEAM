@@ -67,3 +67,53 @@ class FeedbackTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             review.approve(self.rid,review.Approval(kind="quantity"))
         self.assertEqual(read_approved(),[])
+
+    def test_written_final_replaces_wrong_state_and_reaches_the_next_order(self):
+        feedback = "한 잔으로 줄이지 말고 이미 담긴 커피를 총 세 잔으로 변경하세요."
+        answer = {"label":"수량_변경","clarification":"","plan":{"customer_reply":None,"actions":[
+            {"type":"set_cart_quantity","line_id":self.prepared["turn"]["state"]["cart"][0]["line_id"],"quantity":3}]}}
+        with patch.object(review, "agent", return_value=answer) as interpreter:
+            body = review.FinalAnswer(feedback=feedback)
+            result = review.submit_final(self.rid, body)
+            repeat = review.submit_final(self.rid, body)
+            self.assertEqual(interpreter.call_count, 1)
+            self.assertEqual(result, repeat)
+        sample = result["example"]
+        self.assertEqual((sample["authority"], sample["guidance"], sample["intent"]), ("human", feedback, "수량_변경"))
+        self.assertEqual(sample["expected"]["cart"][0]["quantity"], 3)
+        self.assertEqual(sample["actions"], answer["plan"]["actions"])
+        self.assertTrue(sample["reply"])
+        self.assertEqual(json.loads(review.download_run_examples().body), sample)
+        self.assertTrue(review.download_model(result["model_id"]).body)
+        with patch.object(planner, "decide_order", return_value=answer["plan"]) as next_order:
+            planner.assistant_turn(review.OrderAssistantTurn.model_validate(self.prepared["turn"]))
+            used = next_order.call_args.args[1]["approved_examples"][0]
+            self.assertEqual(used["expected"], sample["expected"])
+            self.assertEqual(used["guidance"], feedback)
+            with patch.object(review, "agent", return_value={"verdict":"통과","certain":True,"reason":"세 잔으로 변경"}) as judge:
+                review.execute(review.Execution(id=uuid4(),parent=self.rid,kind="quantity"))
+            self.assertEqual(judge.call_args.args[3]["감독 확정 정답"]["guidance"], feedback)
+        self.assertEqual(review.dashboard()["runs"][0]["status"], "통과")
+        self.assertEqual(len(read_approved()), 1)
+
+    def test_unclear_invalid_and_stale_final_do_not_replace_the_answer(self):
+        from fastapi import HTTPException
+        unclear = {"plan":None,"clarification":"몇 잔으로 바꿀까요?","label":"기타"}
+        bad = {"plan":{"customer_reply":None,"actions":[{"type":"open_checkout"},{"type":"request_cancel"}]},
+               "clarification":"","label":"기타"}
+        for proposed, status in [(unclear,422),(bad,502)]:
+            with patch.object(review,"agent",return_value=proposed), self.assertRaises(HTTPException) as error:
+                review.submit_final(self.rid, review.FinalAnswer(feedback="다시 바꿔 주세요."))
+            self.assertEqual(error.exception.status_code,status)
+            self.assertEqual(read_approved(),[])
+        staff = {"plan":{"customer_reply":"포크는 카운터 직원에게 요청해 주세요.","actions":[{"type":"staff_request"}]},
+                 "clarification":"","label":"기타"}
+        with patch.object(review,"agent",return_value=staff) as interpreter:
+            result = review.submit_final(self.rid, review.FinalAnswer(feedback="장바구니는 그대로 두고 포크는 직원에게 요청하도록 안내하세요."))
+            self.assertEqual(result["example"]["expected"]["cart"],self.prepared["before"]["cart"])
+            self.assertIn("포크",result["example"]["reply"])
+            self.assertIsNone(result["model_id"])
+            with self.assertRaises(HTTPException) as stale:
+                review.submit_final(self.rid, review.FinalAnswer(feedback="다른 답"))
+            self.assertEqual(stale.exception.status_code,409)
+            self.assertEqual(interpreter.call_count,1)

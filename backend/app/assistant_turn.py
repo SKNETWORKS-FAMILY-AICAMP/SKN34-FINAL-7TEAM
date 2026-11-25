@@ -84,6 +84,57 @@ def store_reply(topics, store):
     return " ".join(dict.fromkeys(replies))
 
 
+def catalog_context(catalog, categories):
+    options = {}
+    option_sets = {}
+    menu_rows = []
+    for item in catalog:
+        option_ids = []
+        for group in item.get("option_groups", []):
+            for choice in group["choices"]:
+                options[choice["id"]] = choice["label"]
+                option_ids.append(choice["id"])
+        option_key = tuple(option_ids)
+        option_index = option_sets.setdefault(option_key, len(option_sets))
+        menu_rows.append([item["id"], item["name"], item.get("temperature"), option_index, item.get("categories", [])])
+    return {
+        "categories": sorted(categories), "menu_fields": ["menu_id", "name", "temperature", "option_set_index", "categories"],
+        "menus": menu_rows, "option_sets": list(option_sets), "option_labels": options,
+    }
+
+
+def render_plan(plan, by_id, categories, repository, action):
+    actions = [dict(step) for step in plan["actions"]]
+    last = actions[-1]
+    kind = last["type"]
+    reply = None
+    if kind == "show_category":
+        reply = browse_reply(last, by_id, categories)
+    elif kind == "store_info":
+        reply = store_reply(last["topics"], repository.store)
+    elif kind == "menu_details":
+        item = by_id[last["menu_id"]]
+        if last["field"] == "price":
+            price = item.get("price")
+            reply = f'{item["name"]} 가격은 {price:,}원이에요.' if isinstance(price, int) else "가격은 카운터 직원에게 문의해 주세요."
+        else:
+            reply = str(item.get("description_raw") or "메뉴 설명은 카운터 직원에게 문의해 주세요.")[:280]
+    elif kind == "answer_information":
+        actions[-1] = action or {"type": "inform", "text": "등록된 자료로 확인하기 어려워요. 직원에게 문의해 주세요."}
+    elif kind == "staff_request":
+        reply = plan["customer_reply"] or "카운터 직원에게 요청해 주세요."
+    elif kind == "off_topic":
+        reply = "저는 카페 주문과 매장 이용을 도와드리는 직원이에요. 그 질문에는 답해 드리기 어려워요."
+    elif kind == "cannot_help":
+        reply = "어떤 도움이 필요하신지 조금 더 말씀해 주시겠어요?"
+    elif kind in {"add_items", "set_cart_quantity", "set_dining"}:
+        reply = plan["customer_reply"]
+    if kind in {"store_info", "menu_details", "staff_request", "off_topic", "cannot_help"}:
+        actions[-1] = {"type": "inform", "text": reply}
+        reply = None
+    return {"actions": actions, "customer_reply": reply}
+
+
 @router.post("/turn")
 def assistant_turn(turn: OrderAssistantTurn) -> dict:
     """Ask GPT for an order plan; the kiosk validates and applies allowed actions."""
@@ -100,24 +151,10 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
         catalog = get_menus()["items"]
         by_id = {item["id"]: item for item in catalog}
         categories = {"전체"} | {category for item in catalog for category in item.get("categories", [])}
-        options = {}
-        option_sets = {}
-        menu_rows = []
-        for item in catalog:
-            option_ids = []
-            for group in item.get("option_groups", []):
-                for choice in group["choices"]:
-                    options[choice["id"]] = choice["label"]
-                    option_ids.append(choice["id"])
-            option_key = tuple(option_ids)
-            option_index = option_sets.setdefault(option_key, len(option_sets))
-            menu_rows.append([item["id"], item["name"], item.get("temperature"), option_index, item.get("categories", [])])
-
         try:
             examples = select_examples(turn.transcript, state, history)
             plan = decide_order(key, {
-                "categories": sorted(categories), "menu_fields": ["menu_id", "name", "temperature", "option_set_index", "categories"],
-                "menus": menu_rows, "option_sets": list(option_sets), "option_labels": options,
+                **catalog_context(catalog, categories),
                 **({"approved_examples": examples} if examples else {}),
                 "transcript": turn.transcript, "history": history, "state": state,
                 "matched_menu_ids": [item["menu_id"] for item in evidence["menus"]],
@@ -129,34 +166,7 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
             return {**result, "source": "unavailable", "actions": [
                 {"type": "inform", "text": "지금 음성 주문을 처리하지 못했어요. 다시 말씀하시거나 화면에서 골라 주세요."},
             ]}
-        last = actions[-1]
-        kind = last["type"]
-        reply = None
-        if kind == "show_category":
-            reply = browse_reply(last, by_id, categories)
-        elif kind == "store_info":
-            reply = store_reply(last["topics"], repository.store)
-        elif kind == "menu_details":
-            item = by_id[last["menu_id"]]
-            if last["field"] == "price":
-                price = item.get("price")
-                reply = f'{item["name"]} 가격은 {price:,}원이에요.' if isinstance(price, int) else "가격은 카운터 직원에게 문의해 주세요."
-            else:
-                reply = str(item.get("description_raw") or "메뉴 설명은 카운터 직원에게 문의해 주세요.")[:280]
-        elif kind == "answer_information":
-            actions[-1] = action or {"type": "inform", "text": "등록된 자료로 확인하기 어려워요. 직원에게 문의해 주세요."}
-        elif kind == "staff_request":
-            reply = plan["customer_reply"] or "카운터 직원에게 요청해 주세요."
-        elif kind == "off_topic":
-            reply = "저는 카페 주문과 매장 이용을 도와드리는 직원이에요. 그 질문에는 답해 드리기 어려워요."
-        elif kind == "cannot_help":
-            reply = "어떤 도움이 필요하신지 조금 더 말씀해 주시겠어요?"
-        elif kind in {"add_items", "set_cart_quantity", "set_dining"}:
-            reply = plan["customer_reply"]
-        if kind in {"store_info", "menu_details", "staff_request", "off_topic", "cannot_help"}:
-            actions[-1] = {"type": "inform", "text": reply}
-            reply = None
-        return {**result, "source": "openai", "actions": actions, "customer_reply": reply}
+        return {**result, "source": "openai", **render_plan(plan, by_id, categories, repository, action)}
     if action:
         return {**result, "source": "local_information", "actions": [action], "evidence": evidence}
     return {"version": turn.version, "mode": "rules", "evidence": evidence}

@@ -42,11 +42,17 @@ def retrain(con):
     train, test, protected, diagnostics, labels = training_inputs()
     by_text = {normalize(r["text"]): (r["text"], r["intent"]) for r in train}
     accepted = list(con.execute("SELECT text,intent FROM run_approvals WHERE intent IS NOT NULL"))
+    observed = {}
     for text, intent in accepted:
         key = normalize(text)
         if key in protected or intent not in labels:
             raise ValueError("평가 전용 문장이거나 학습 범위 밖의 의도입니다.")
+        observed.setdefault(key, set()).add(intent)
         by_text[key] = (text, intent)
+    # Identical words with different meanings require order context; keep them in retrieval only.
+    for key, intents in observed.items():
+        if len(intents) > 1:
+            by_text.pop(key, None)
     def fit(examples):
         texts, intents = zip(*examples)
         model = make_pipeline(TfidfVectorizer(analyzer="char", ngram_range=(2, 3), lowercase=False, dtype=np.float32),

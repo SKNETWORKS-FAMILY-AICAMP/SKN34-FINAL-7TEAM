@@ -69,6 +69,10 @@ class OrderRunTest(unittest.TestCase):
             self.assertEqual(len(dash["runs"]),1)
             run = dash["runs"][0]
             self.assertEqual(run["status"],"실패")
+            for stage in ("action","evaluation"):
+                self.assertGreaterEqual(run["detail"]["timings_ms"][stage],0)
+            self.assertEqual(run["detail"]["generation"]["batch_size"],1)
+            self.assertGreaterEqual(run["detail"]["generation"]["elapsed_ms"],0)
             self.assertEqual(run["detail"]["after"]["cart"][0]["quantity"],3)
             self.assertEqual(sum(t["total"] for t in dash["usage"]),22)
             approval = review.Approval(kind="quantity",quantity=1,feedback="기존 줄의 최종 수량을 한 잔으로 변경")

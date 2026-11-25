@@ -1,6 +1,7 @@
 const el = id => document.getElementById(id);
 const node = (tag, value) => { const e = document.createElement(tag); e.textContent = value; return e; };
 const field = (dl, title, value) => dl.append(node('dt',title),node('dd',value));
+const drafts = new Map();
 let data, selected, activeJob, page = 1, busy = false;
 async function api(url, body) {
   const res = await fetch(url, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
@@ -14,11 +15,11 @@ function options(select, value) {
   if(value) select.value=value;
 }
 const terms = {menu:'메뉴판',review:'주문 확인',temperature:'온도',cart:'장바구니',category:'카테고리',phase:'화면',pending:'추가 질문',dining:'이용 방식',
-add_items:'주문 추가',set_cart_quantity:'수량 변경',inform:'안내',ask:'재질문',show_category:'카테고리 열기',open_checkout:'주문 확인 열기',
+store_info:'매장 정보 안내',menu_details:'메뉴 정보 안내',answer_information:'메뉴 정보 조회',staff_request:'직원 문의 안내',off_topic:'카페 외 질문 안내',cannot_help:'요청 재확인',set_dining:'매장·포장 선택',request_cancel:'주문 취소 확인',add_items:'주문 추가',set_cart_quantity:'수량 변경',inform:'안내',ask:'재질문',show_category:'카테고리 열기',open_checkout:'주문 확인 열기',
 question_generator:'질문',action_generator:'행동',supervisor:'평가'};
 function state(s,names) {
   if (!s) return '기록 없음';
-  const cart=s.cart.map(r=>(names[r.id]??r.id)+' × '+r.quantity+(r.options.length?' ('+r.options.map(o=>o==='shot_1'?'샷 1개 추가':o).join(', ')+')':'')).join(', ');
+  const cart=s.cart.map(r=>(names[r.id]??r.id)+' × '+r.quantity+(r.options?.length?' ('+r.options.map(o=>o==='shot_1'?'샷 1개 추가':o).join(', ')+')':'')).join(', ');
   return [terms[s.phase]??s.phase,s.category,s.dining,cart||'빈 장바구니',s.pending?'질문 · '+(terms[s.pending]??s.pending):''].filter(Boolean).join(' / ');
 }
 function cost(rows) {
@@ -29,48 +30,109 @@ function cost(rows) {
   const won = (usd*1400).toLocaleString('ko-KR',{maximumFractionDigits:2});
   return won+'원 ($'+usd.toFixed(6)+')'+(rows.some(r=>r.unpriced)?' · 일부 미산정':'');
 }
+function duration(ms) {
+  if (!Number.isFinite(ms)) return '시간 기록 없음';
+  return ms < 1000 ? ms+' ms' : (ms/1000).toLocaleString('ko-KR',{maximumFractionDigits:2})+'초';
+}
+
+function agentCard(root, role, title, timing) {
+  const section=node('section','');
+  section.className='agent-card '+role;
+  const header=node('header','');
+  header.append(node('h3',title),node('span',timing));
+  section.append(header);
+  root.append(section);
+  return section;
+}
+
+function block(section, title, value) {
+  if (!value) return;
+  const group=node('div',''); group.className='result-block';
+  group.append(node('strong',title),node('p',value));section.append(group);
+}
+
+function describeAction(a,names) {
+  const name=terms[a.type]??a.type;
+  if(a.type==='add_items') return name+' · '+a.items.map(i=>(names[i.menu_id]??i.menu_id)+' × '+i.quantity).join(', ');
+  if(a.type==='set_cart_quantity') return a.quantity ? name+' · '+a.quantity+'개' : '장바구니에서 삭제';
+  return [name,terms[a.field]??a.field,a.category,a.value].filter(Boolean).join(' · ');
+}
+
 function showDetail() {
-  const root=el('detail');root.replaceChildren();
+  const root=el('detail'); root.replaceChildren();
   const r=data.runs.find(x=>x.id===selected);
-  if(!r){root.textContent='주문 사례를 실행하면 발화와 장바구니 변화를 볼 수 있습니다.';return;}
-  const d=r.detail, names=d.names??{};
-  const dl=node('dl','');root.append(dl);
-  field(dl,'상황과 발화',(d.title??data.cases[r.kind]?.title??'손님 자유 상황')+' · '+r.text);
-  if(d.generation)field(dl,'질문 생성',d.generation.model+' · API 응답 '+d.generation.response_id);
-  if(d.rubric)field(dl,'응대 기준 초안',d.rubric);
-  field(dl,'주문 전',state(d.before,names));
-  field(dl,'기대 결과',state(d.expected,names));
-  field(dl,'행동 에이전트',(d.actions??[]).map(a=>terms[a.type]??a.type).join(' → ')||'기록 없음');
-  field(dl,'실제 결과',state(d.after,names));
-  if(d.message)field(dl,'손님에게 한 안내',d.message);
-  field(dl,'자동 평가',[r.status,d.mismatch?.length?'불일치 · '+d.mismatch.map(k=>terms[k]??k).join(', '):'',d.reason,d.error].filter(Boolean).join('\n'));
-  if(d.examples_used)field(dl,'행동 판단에 참고한 승인 사례',d.examples_used.length+'건');
-  const receipts=data.usage.filter(x=>x.run_id===r.id);
-  field(dl,'실행 예상 비용',cost(receipts));
-  if(receipts.some(r=>r.cache_unknown))field(dl,'산정 기준','캐시 기록이 없는 호출은 일반 입력 단가로 추산합니다. 이전 기록은 GPT-4.1 mini 기준입니다.');
-  field(dl,'역할별 비용과 토큰',receipts.map(t=>terms[t.role]+' · '+cost([t])+' · 입력 '+t.input+' / 출력 '+t.output+' / 합계 '+t.total).join('\n')||'수신된 사용 기록 없음');
-  if(r.parent){const previous=data.runs.find(x=>x.id===r.parent);if(previous)field(dl,'재실행 비교',previous.status+' → '+r.status+'\n이전 결과 · '+state(previous.detail.after,previous.detail.names??{}));}
-  if(r.approved_example)field(dl,'승인한 정답',state(JSON.parse(r.approved_example).expected,names));
-  field(dl,'처리 결과',r.disposition??(r.approved_kind?'사용자 승인':'이전 기록'));
-  if(r.triage_note)field(dl,'처리 사유',r.triage_note);
-  if(r.approved_kind)field(dl,'승인 결과',r.model_id?'의도 모델 #'+r.model_id+' · 정답 사례 저장':JSON.parse(r.approved_example).intent?'정답 사례 저장 · 묶음 재학습 대상':'대화 평가용 정답 사례 저장');
-  const form=node('form',''), label=node('label','정답 상황'), kind=node('select','');options(kind,r.approved_kind??r.kind);label.append(kind);
-  const feedback=node('label','감독 의견'), comment=node('textarea','');comment.maxLength=600;comment.value=r.feedback??'';feedback.append(comment);
-  const approve=node('button','정답 승인 및 학습 반영');approve.className='button primary';
-  const quantityLabel=node('label','승인할 최종 수량'), qty=node('input','');
-  qty.type='number';qty.min=1;qty.max=9;qty.step=1;
-  const target=r.approved_example ? JSON.parse(r.approved_example).expected : d.expected;
-  const adjust=()=>{quantityLabel.hidden=!['quantity','add'].includes(kind.value)||(kind.value===r.kind&&target?.cart?.length!==1);qty.disabled=quantityLabel.hidden;qty.value=kind.value===(r.approved_kind??r.kind)?target?.cart[0]?.quantity??1:kind.value==='add'?2:1;};
-  quantityLabel.append(qty);kind.onchange=adjust;adjust();form.append(label,quantityLabel,feedback,approve);
-  form.onsubmit=e=>{e.preventDefault();task(async()=>{await api('/api/runs/'+r.id+'/approve',{kind:kind.value,feedback:comment.value,quantity:qty.disabled?null:Number(qty.value)});},'승인했습니다. 다음 키오스크 주문부터 관련 사례를 참고합니다.');};
-  if(needsReview(r)){
-    root.append(form);
-    const dismiss=node('button','학습에서 제외');dismiss.className='button';
-    dismiss.onclick=()=>task(()=>api('/api/runs/'+r.id+'/dismiss',{}),'검토를 마쳤습니다.');root.append(dismiss);
-  }else if(['통과','실패','검토'].includes(r.status)){
-    const correction=node('details','');correction.append(node('summary','판정 직접 수정'),form);root.append(correction);
+  if(!r){
+    root.append(node('p',el('filter').value==='내 검토 대기'?'직접 검토할 사례가 없습니다.':'표시할 주문 사례가 없습니다.'));
+    if (el('filter').value!=='전체') {
+      const all=node('button','전체 사례 보기'); all.className='button';
+      all.onclick=()=>{el('filter').value='전체';page=1;updateList();}; root.append(all);
+    }
+    return;
   }
-  const retry=node('button','같은 발화로 다시 실행');retry.className='button';retry.onclick=()=>start(r.id);root.append(retry);
+  const d=r.detail, names=d.names??{}, times=d.timings_ms??{}, gen=d.generation;
+  const qTime=r.parent?'이전 질문 재사용':gen?.batch_size>1?gen.batch_size+'건 함께 생성 · '+duration(gen.elapsed_ms):
+    gen||times.question!=null?duration(gen?.elapsed_ms??times.question):'기존 질문';
+  const question=agentCard(root,'question-stage','질문 에이전트',qTime);
+  question.append(node('blockquote',r.text));
+  block(question,'주문 상황',d.title??data.cases[r.kind]?.title);
+  const action=agentCard(root,'action-stage','행동 에이전트',duration(times.action));
+  block(action,'실행한 행동',(d.actions??[]).map(a=>describeAction(a,names)).join(' → ')||'실행 기록 없음');
+  block(action,'손님에게 한 말',d.message);
+  if(d.before) block(action,'주문 전',state(d.before,names));
+  if(d.after) block(action,'주문 후',state(d.after,names));
+  const judge=agentCard(root,'judge-stage','평가 에이전트',duration(times.evaluation));
+  block(judge,'자동 판정',r.status);
+  block(judge,'판정 이유',d.reason||d.error);
+  if(d.mismatch?.length) block(judge,'기대와 달랐던 항목',d.mismatch.map(k=>terms[k]??k).join(', '));
+  const approved=r.approved_example?JSON.parse(r.approved_example):null;
+  if(['통과','실패','검토'].includes(r.status)) {
+    const supervisor=node('section',''); supervisor.className='supervisor';
+    supervisor.append(node('h3','내 최종 평가'));root.append(supervisor);
+    if(approved?.authority==='human'){
+      block(supervisor,'저장한 정답',approved.guidance);
+      block(supervisor,'정답 행동',approved.actions.map(a=>describeAction(a,names)).join(' → '));
+      block(supervisor,'정답 적용 후',state(approved.expected,names));
+      block(supervisor,'정답 안내',approved.reply);
+      block(supervisor,'학습 반영',r.model_id?'승인 사례 저장 · 의도 모델 #'+r.model_id:'승인 사례 저장 · 다음 유사 주문에 참고');
+    }
+    const form=node('form',''), label=node('label','이 상황에서 어떻게 응대해야 하나요?');
+    const comment=node('textarea',''); comment.required=true;comment.maxLength=600;
+    comment.placeholder='예: 두 잔을 더 담지 말고, 이미 담긴 커피를 두 잔으로 바꿔 주세요.';
+    comment.value=drafts.get(r.id)?.text??(approved?.authority==='human'?approved.guidance:'');
+    const base=drafts.has(r.id)?drafts.get(r.id).revision:r.revision;
+    comment.oninput=()=>drafts.set(r.id,{text:comment.value,revision:base});
+    label.append(comment);
+    const approve=node('button','정답으로 저장'); approve.className='button primary';
+    form.append(label,approve);
+    form.onsubmit=e=>{e.preventDefault();task(async()=>{
+      const saved=await api('/api/runs/'+r.id+'/final',{feedback:comment.value,revision:base});
+      drafts.delete(r.id);
+      return '정답을 저장했습니다. '+(saved.model_id?'의도 모델 #'+saved.model_id+'에 반영했습니다.':'다음 유사 주문에서 참고합니다.');
+    });};
+    if(needsReview(r)){
+      supervisor.append(form);
+      const dismiss=node('button','학습에서 제외'); dismiss.className='button';
+      dismiss.onclick=()=>task(async()=>{await api('/api/runs/'+r.id+'/dismiss',{});drafts.delete(r.id);},'학습에서 제외했습니다.');
+      supervisor.append(dismiss);
+    }else{
+      const edit=node('details','');edit.append(node('summary',approved?.authority==='human'?'정답 수정':'최종 정답 입력'),form);
+      edit.open=drafts.has(r.id);supervisor.append(edit);
+    }
+  }
+  const audit=node('details',''), dl=node('dl',''); audit.append(node('summary','실행 기록과 비용'),dl);root.append(audit);
+  const receipts=data.usage.filter(x=>x.run_id===r.id);
+  const finalReceipts=data.usage.filter(x=>x.run_id==='final:'+r.id);
+  if(r.disposition)field(dl,'처리 결과',r.disposition);
+  field(dl,'질문·행동·평가 예상 비용',cost(receipts));
+  if(finalReceipts.length)field(dl,'최종 평가 해석 비용',cost(finalReceipts)+' · '+finalReceipts.reduce((n,row)=>n+row.total,0).toLocaleString()+'토큰');
+  field(dl,'역할별 사용량',receipts.map(t=>terms[t.role]+' · '+cost([t])+' · '+t.total.toLocaleString()+'토큰').join('\n')||'기록 없음');
+  if(gen?.batch_size>1)field(dl,'질문 생성 비용','묶음 생성 비용은 누적 예상 비용에 포함됩니다.');
+  if(d.expected)field(dl,'자동 평가의 기준 상태',state(d.expected,names));
+  if(d.rubric)field(dl,'생성 시 응대 기준',d.rubric);
+  if(d.examples_used)field(dl,'참고한 승인 사례',d.examples_used.length+'건');
+  if(gen)field(dl,'질문 생성 모델',gen.model);
+  if(r.triage_note && r.disposition!=='사용자 승인')field(dl,'처리 사유',r.triage_note);
+  const retry=node('button','같은 발화로 다시 실행');retry.className='button';retry.onclick=()=>start(r.id);audit.append(retry);
 }
 function needsReview(r){return r.disposition==='검토 대기'||(!r.disposition&&!r.approved_kind&&r.status==='검토');}
 function draw(){
@@ -135,7 +197,7 @@ el('compare').onsubmit=e=>{
 };
 async function task(fn,success){
  if(busy)return;busy=true;document.querySelector('main').setAttribute('inert','');el('notice').textContent='처리 중입니다…';
- try{await fn();await refresh();el('notice').textContent=success;}
+ try{const message=await fn();await refresh();el('notice').textContent=success??message;}
  catch(e){el('notice').textContent=e.message;}
  finally{busy=false;document.querySelector('main').removeAttribute('inert');}
 }
