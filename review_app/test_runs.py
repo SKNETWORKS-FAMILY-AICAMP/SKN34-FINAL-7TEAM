@@ -137,3 +137,53 @@ class OrderRunTest(unittest.TestCase):
         for _ in range(2):
             review.meter(str(rid),"supervisor",receipt)
         self.assertEqual(review.dashboard()["usage"][0]["total"],4)
+
+    def test_inbox_and_history_partition_including_reviewed_errors(self):
+        from fastapi import HTTPException
+        ids = {}
+        with closing(review.db()) as con, con:
+            for status in ("통과","실패","검토","오류","진행 중"):
+                rid = uuid4()
+                ids[status] = rid
+                con.execute("INSERT INTO kiosk_runs(id,kind,text,status,detail) VALUES (?,?,?,?,?)",
+                            (str(rid),"quantity",status,status,"{}"))
+        def statuses(view, result=""):
+            return {r["status"] for r in review.dashboard(view, result=result)["runs"]}
+        self.assertEqual(statuses("평가 대기"), {"실패","검토","오류"})
+        self.assertEqual(statuses("평가 기록"), {"통과"})
+        self.assertEqual(statuses("평가 대기","실패"), {"실패"})
+        error = review.FinalAnswer(feedback="응답 전에 연결이 끊김")
+        for _ in range(2):
+            review.review_note(ids["오류"], error)
+        with self.assertRaises(HTTPException):
+            review.review_note(ids["통과"], error)
+        review.dismiss(ids["실패"], review.ReviewNote(feedback="학습에서 제외할 문장"))
+        self.assertEqual(statuses("평가 대기"), {"검토"})
+        self.assertEqual(statuses("평가 기록","내 평가"), {"실패","오류"})
+        self.assertEqual(statuses("평가 기록","자동 통과"), {"통과"})
+        history = review.dashboard("평가 기록")
+        self.assertEqual((history["waiting"], history["history_count"]), (1,3))
+        events = next(r["reviews"] for r in history["runs"] if r["status"]=="오류")
+        self.assertEqual(len(events),1)
+        self.assertEqual(events[0]["feedback"], error.feedback)
+        self.assertEqual(review.download_run_examples().body, b"")
+        self.assertIsNone(history["model"])
+
+    def test_response_time_prefers_measurement_and_estimates_only_known_intervals(self):
+        from review_records import stage_times
+        run = {"parent":None,"status":"통과","detail":{},"started_epoch":100}
+        receipts = {"question_generator":103,"action_generator":109,"supervisor":111}
+        self.assertEqual(stage_times(run, receipts), {
+            "question":{"ms":3000,"basis":"receipts"}, "action":{"ms":6000,"basis":"receipts"},
+            "evaluation":{"ms":2000,"basis":"receipts"}})
+        run["detail"]={"timings_ms":{"action":127},"generation":{"batch_size":3,"elapsed_ms":2500}}
+        times = stage_times(run, receipts)
+        self.assertEqual(times["action"],{"ms":127,"basis":"measured"})
+        self.assertEqual(times["question"],{"ms":2500,"batch_size":3,"basis":"measured"})
+        run.update(status="오류",parent="old")
+        times = stage_times(run, {})
+        self.assertEqual(times["question"]["basis"],"reused")
+        self.assertEqual(times["evaluation"]["basis"],"not_run")
+        run.update(status="통과",parent=None,detail={"generation":{ "response_id":"earlier"}})
+        self.assertEqual(stage_times(run, {})["question"]["basis"],"batch_unknown")
+        self.assertNotIn("action",stage_times(run, {"action_generator":99}))

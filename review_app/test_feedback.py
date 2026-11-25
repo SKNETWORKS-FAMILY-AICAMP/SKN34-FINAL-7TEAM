@@ -95,6 +95,9 @@ class FeedbackTest(unittest.TestCase):
             self.assertEqual(judge.call_args.args[3]["감독 확정 정답"]["guidance"], feedback)
         self.assertEqual(review.dashboard()["runs"][0]["status"], "통과")
         self.assertEqual(len(read_approved()), 1)
+        history = review.dashboard("평가 기록", result="내 평가")["runs"]
+        self.assertEqual(history[0]["reviews"][0]["feedback"], feedback)
+        self.assertEqual(review.dashboard("평가 대기")["runs"], [])
 
     def test_unclear_invalid_and_stale_final_do_not_replace_the_answer(self):
         from fastapi import HTTPException

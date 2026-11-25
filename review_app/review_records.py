@@ -1,0 +1,74 @@
+"""Review inbox, supervisor decisions and elapsed time for old and new runs."""
+JOIN = """FROM kiosk_runs r LEFT JOIN run_approvals a ON a.run_id=r.id
+          LEFT JOIN triage_log t ON t.run_id=r.id"""
+HUMAN = """(COALESCE(t.disposition, '') IN ('사용자 승인','학습 제외','평가 완료')
+            OR (t.disposition IS NULL AND a.run_id IS NOT NULL)
+            OR COALESCE(json_extract(a.example, '$.authority'), '')='human')"""
+PENDING = f"(r.status IN ('실패','검토','오류') AND NOT {HUMAN})"
+HISTORY = f"(r.status='통과' OR {HUMAN})"
+EVENT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS supervisor_reviews(
+    id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, decision TEXT NOT NULL,
+    feedback TEXT NOT NULL, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_supervisor_reviews_run ON supervisor_reviews(run_id,id);
+"""
+
+
+def record_decision(con, rid, decision, feedback):
+    rid = str(rid)
+    last = con.execute("SELECT disposition,note FROM triage_log WHERE run_id=?", (rid,)).fetchone()
+    if last and tuple(last) == (decision, feedback):
+        return
+    if last and last["disposition"] in ("사용자 승인","학습 제외","평가 완료"):
+        con.execute("""INSERT INTO supervisor_reviews(run_id,decision,feedback,recorded_at)
+            SELECT ?,?,?,NULL WHERE NOT EXISTS (SELECT 1 FROM supervisor_reviews WHERE run_id=?)""",
+            (rid,last["disposition"],last["note"],rid))
+    con.execute("INSERT INTO supervisor_reviews(run_id,decision,feedback) VALUES (?,?,?)",(rid,decision,feedback))
+    con.execute("INSERT OR REPLACE INTO triage_log VALUES (?,?,?)",(rid,decision,feedback))
+
+
+def review_events(con, runs):
+    by_id = {row["id"]: row for row in runs}
+    for row in runs:
+        row["reviews"] = []
+    if by_id:
+        placeholders = ",".join("?" for _ in by_id)
+        for event in con.execute(f"""SELECT run_id,decision,feedback,recorded_at FROM supervisor_reviews
+                WHERE run_id IN ({placeholders}) ORDER BY id DESC""",tuple(by_id)):
+            by_id[event["run_id"]]["reviews"].append(dict(event))
+    for row in runs:
+        if row["human_reviewed"] and not row["reviews"]:
+            row["reviews"].append({"decision":row["disposition"] or "사용자 승인",
+                                   "feedback":row["triage_note"] or row["feedback"] or "", "recorded_at":None})
+
+
+def stage_times(run, receipts):
+    detail = run["detail"]
+    measured = detail.get("timings_ms", {})
+    generation = detail.get("generation") or {}
+    times = {}
+    def interval(role, start, end):
+        if role in measured:
+            times[role] = {"ms":measured[role],"basis":"measured"}
+        elif start is not None and end is not None and end >= start:
+            times[role] = {"ms":(end-start)*1000,"basis":"receipts"}
+
+    generated = receipts.get("question_generator")
+    acted = receipts.get("action_generator")
+    judged = receipts.get("supervisor")
+    if run["parent"]:
+        times["question"] = {"basis":"reused"}
+    elif generation.get("elapsed_ms") is not None:
+        times["question"] = {"ms":generation["elapsed_ms"],"basis":"measured",
+                             "batch_size":generation.get("batch_size",1)}
+    else:
+        interval("question", run["started_epoch"], generated)
+        if "question" not in times:
+            times["question"] = {"basis":"batch_unknown" if generation else "provided"}
+    interval("action", generated if generated is not None else run["started_epoch"], acted)
+    interval("evaluation", acted, judged)
+    if run["status"]=="오류" and "after" not in detail and judged is None and "evaluation" not in measured:
+        times["evaluation"] = {"basis":"not_run"}
+    if run["status"]=="오류" and "before" not in detail and acted is None and "action" not in measured:
+        times["action"] = {"basis":"not_run"}
+    return times

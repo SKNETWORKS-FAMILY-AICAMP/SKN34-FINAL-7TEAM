@@ -46,3 +46,11 @@ aside .panel + .panel,main>.panel {margin-top:16px}
   .workspace > .detail { order:0; }
   #queue { max-height:210px; }
 }
+
+.review-views { display:flex; gap:6px; margin-top:22px; border-bottom:1px solid #c8d6cd; }
+.review-views button { border:0; border-bottom:3px solid transparent; background:transparent; color:#53675b; padding:12px 18px; font-weight:700; }
+.review-views button[aria-pressed="true"] { border-color:#245b40; color:#183d30; background:#eaf1ec; }
+.review-views span,.queue-time { font-variant-numeric:tabular-nums; }
+.queue-time { display:block; font-size:.82rem; color:#496153; margin-top:4px; }
+#queue button[aria-pressed="true"] { border-color:#83a48d; }
+.supervisor .review-note { margin-inline-start:0; }

@@ -2,7 +2,7 @@ const el = id => document.getElementById(id);
 const node = (tag, value) => { const e = document.createElement(tag); e.textContent = value; return e; };
 const field = (dl, title, value) => dl.append(node('dt',title),node('dd',value));
 const drafts = new Map();
-let data, selected, activeJob, page = 1, busy = false;
+let data, selected, activeJob, page = 1, busy = false, view = '평가 대기', refreshId = 0;
 async function api(url, body) {
   const res = await fetch(url, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
   const value = await res.json();
@@ -35,6 +35,16 @@ function duration(ms) {
   return ms < 1000 ? ms+' ms' : (ms/1000).toLocaleString('ko-KR',{maximumFractionDigits:2})+'초';
 }
 
+function timing(entry) {
+  if (!entry) return '시간 자료 없음';
+  if (entry.basis==='reused') return '이전 질문 재사용';
+  if (entry.basis==='provided') return '입력된 질문';
+  if (entry.basis==='batch_unknown') return '기존 묶음 생성 · 시간 자료 없음';
+  if (entry.basis==='not_run') return '실행 전 중단';
+  if (entry.basis==='receipts') return entry.ms===0?'1초 미만 (추정)':'약 '+duration(entry.ms);
+  return (entry.batch_size>1?entry.batch_size+'건 묶음 · ':'')+duration(entry.ms);
+}
+
 function agentCard(root, role, title, timing) {
   const section=node('section','');
   section.className='agent-card '+role;
@@ -62,59 +72,64 @@ function showDetail() {
   const root=el('detail'); root.replaceChildren();
   const r=data.runs.find(x=>x.id===selected);
   if(!r){
-    root.append(node('p',el('filter').value==='내 검토 대기'?'직접 검토할 사례가 없습니다.':'표시할 주문 사례가 없습니다.'));
-    if (el('filter').value!=='전체') {
-      const all=node('button','전체 사례 보기'); all.className='button';
-      all.onclick=()=>{el('filter').value='전체';page=1;updateList();}; root.append(all);
-    }
+    root.append(node('p',view==='평가 대기'?'평가할 사례가 없습니다.':'이 조건에 맞는 평가 기록이 없습니다.'));
     return;
   }
-  const d=r.detail, names=d.names??{}, times=d.timings_ms??{}, gen=d.generation;
-  const qTime=r.parent?'이전 질문 재사용':gen?.batch_size>1?gen.batch_size+'건 함께 생성 · '+duration(gen.elapsed_ms):
-    gen||times.question!=null?duration(gen?.elapsed_ms??times.question):'기존 질문';
-  const question=agentCard(root,'question-stage','질문 에이전트',qTime);
+  const d=r.detail, names=d.names??{}, times=r.stage_times??{}, gen=d.generation;
+  const question=agentCard(root,'question-stage','질문 에이전트',timing(times.question));
   question.append(node('blockquote',r.text));
   block(question,'주문 상황',d.title??data.cases[r.kind]?.title);
-  const action=agentCard(root,'action-stage','행동 에이전트',duration(times.action));
+  const action=agentCard(root,'action-stage','행동 에이전트',timing(times.action));
   block(action,'실행한 행동',(d.actions??[]).map(a=>describeAction(a,names)).join(' → ')||'실행 기록 없음');
   block(action,'손님에게 한 말',d.message);
   if(d.before) block(action,'주문 전',state(d.before,names));
   if(d.after) block(action,'주문 후',state(d.after,names));
-  const judge=agentCard(root,'judge-stage','평가 에이전트',duration(times.evaluation));
+  const judge=agentCard(root,'judge-stage','평가 에이전트',timing(times.evaluation));
   block(judge,'자동 판정',r.status);
   block(judge,'판정 이유',d.reason||d.error);
   if(d.mismatch?.length) block(judge,'기대와 달랐던 항목',d.mismatch.map(k=>terms[k]??k).join(', '));
   const approved=r.approved_example?JSON.parse(r.approved_example):null;
-  if(['통과','실패','검토'].includes(r.status)) {
+  if(['통과','실패','검토','오류'].includes(r.status)) {
     const supervisor=node('section',''); supervisor.className='supervisor';
     supervisor.append(node('h3','내 최종 평가'));root.append(supervisor);
     if(approved?.authority==='human'){
-      block(supervisor,'저장한 정답',approved.guidance);
+
       block(supervisor,'정답 행동',approved.actions.map(a=>describeAction(a,names)).join(' → '));
       block(supervisor,'정답 적용 후',state(approved.expected,names));
       block(supervisor,'정답 안내',approved.reply);
       block(supervisor,'학습 반영',r.model_id?'승인 사례 저장 · 의도 모델 #'+r.model_id:'승인 사례 저장 · 다음 유사 주문에 참고');
     }
-    const form=node('form',''), label=node('label','이 상황에서 어떻게 응대해야 하나요?');
+    for(const event of r.reviews??[]) {
+      const date=event.recorded_at ? new Date(event.recorded_at.replace(' ','T')+'Z').toLocaleString('ko-KR') : '';
+      block(supervisor,[event.decision,date].filter(Boolean).join(' · '),event.feedback||'별도 의견 없이 처리');
+    }
+    const canTrain=d.before!=null && Array.isArray(d.initial) && d.expected!=null;
+    const form=node('form',''), label=node('label',canTrain?'이 상황에서 어떻게 응대해야 하나요?':'이 오류를 어떻게 평가하나요?');
     const comment=node('textarea',''); comment.required=true;comment.maxLength=600;
-    comment.placeholder='예: 두 잔을 더 담지 말고, 이미 담긴 커피를 두 잔으로 바꿔 주세요.';
+    comment.placeholder=!canTrain?'예: 질문 생성 중 멈췄습니다. 다시 실행해 주세요.':'예: 두 잔을 더 담지 말고, 이미 담긴 커피를 두 잔으로 바꿔 주세요.';
     comment.value=drafts.get(r.id)?.text??(approved?.authority==='human'?approved.guidance:'');
     const base=drafts.has(r.id)?drafts.get(r.id).revision:r.revision;
     comment.oninput=()=>drafts.set(r.id,{text:comment.value,revision:base});
     label.append(comment);
     const approve=node('button','정답으로 저장'); approve.className='button primary';
-    form.append(label,approve);
+    const note=node('button','평가만 기록'); note.className='button review-note';
+    form.append(label);
+    if(canTrain)form.append(approve);
+    if(needsReview(r))form.append(note);
     form.onsubmit=e=>{e.preventDefault();task(async()=>{
-      const saved=await api('/api/runs/'+r.id+'/final',{feedback:comment.value,revision:base});
+      const recordOnly=e.submitter===note||!canTrain;
+      const path=recordOnly?'/review-note':'/final';
+      const saved=await api('/api/runs/'+r.id+path,{feedback:comment.value,revision:base});
       drafts.delete(r.id);
-      return '정답을 저장했습니다. '+(saved.model_id?'의도 모델 #'+saved.model_id+'에 반영했습니다.':'다음 유사 주문에서 참고합니다.');
+      if(recordOnly)return '피드백을 평가 기록에 저장했습니다.';
+      return '정답을 평가 기록에 저장했습니다. '+(saved.model_id?'의도 모델 #'+saved.model_id+'에 반영했습니다.':'다음 유사 주문에서 참고합니다.');
     });};
     if(needsReview(r)){
       supervisor.append(form);
       const dismiss=node('button','학습에서 제외'); dismiss.className='button';
-      dismiss.onclick=()=>task(async()=>{await api('/api/runs/'+r.id+'/dismiss',{});drafts.delete(r.id);},'학습에서 제외했습니다.');
+      dismiss.onclick=()=>task(async()=>{await api('/api/runs/'+r.id+'/dismiss',{feedback:comment.value});drafts.delete(r.id);},'학습 제외 결과를 평가 기록에 저장했습니다.');
       supervisor.append(dismiss);
-    }else{
+    }else if(canTrain){
       const edit=node('details','');edit.append(node('summary',approved?.authority==='human'?'정답 수정':'최종 정답 입력'),form);
       edit.open=drafts.has(r.id);supervisor.append(edit);
     }
@@ -123,6 +138,7 @@ function showDetail() {
   const receipts=data.usage.filter(x=>x.run_id===r.id);
   const finalReceipts=data.usage.filter(x=>x.run_id==='final:'+r.id);
   if(r.disposition)field(dl,'처리 결과',r.disposition);
+  if(Object.values(times).some(t=>t.basis==='receipts'))field(dl,'시간 산정','약으로 표시한 시간은 실행 시작 시각과 단계별 응답 수신 시각의 차이입니다. 기존 기록의 정밀도는 1초입니다.');
   field(dl,'질문·행동·평가 예상 비용',cost(receipts));
   if(finalReceipts.length)field(dl,'최종 평가 해석 비용',cost(finalReceipts)+' · '+finalReceipts.reduce((n,row)=>n+row.total,0).toLocaleString()+'토큰');
   field(dl,'역할별 사용량',receipts.map(t=>terms[t.role]+' · '+cost([t])+' · '+t.total.toLocaleString()+'토큰').join('\n')||'기록 없음');
@@ -134,19 +150,26 @@ function showDetail() {
   if(r.triage_note && r.disposition!=='사용자 승인')field(dl,'처리 사유',r.triage_note);
   const retry=node('button','같은 발화로 다시 실행');retry.className='button';retry.onclick=()=>start(r.id);audit.append(retry);
 }
-function needsReview(r){return r.disposition==='검토 대기'||(!r.disposition&&!r.approved_kind&&r.status==='검토');}
+function needsReview(r){return !r.human_reviewed && ['실패','검토','오류'].includes(r.status);}
 function draw(){
   const counts=data.counts, passed=counts['통과']??0, failed=counts['실패']??0, review=counts['검토']??0;
   const completed=passed+failed+review;
-  const values=[['내 검토 대기',data.waiting+'건'],['실행',Object.values(counts).reduce((a,b)=>a+b,0)+'건'],['통과율',completed?Math.round(100*passed/completed)+'%':'—'],['실패 / 검토',failed+' / '+review],['누적 예상 비용',cost(data.usage_total.total?[data.usage_total]:[])],['기록된 GPT 토큰',(data.usage_total.total??0).toLocaleString()]];
+  const values=[['평가 대기',data.waiting+'건'],['실행',Object.values(counts).reduce((a,b)=>a+b,0)+'건'],['통과율',completed?Math.round(100*passed/completed)+'%':'—'],['실패 / 검토',failed+' / '+review],['누적 예상 비용',cost(data.usage_total.total?[data.usage_total]:[])],['기록된 GPT 토큰',(data.usage_total.total??0).toLocaleString()]];
   page=data.page;
   el('page').textContent=page+' / '+data.last_page;
   el('prev-page').disabled=page<=1;el('next-page').disabled=page>=data.last_page;
   el('metrics').replaceChildren(...values.map(([k,v])=>{const n=node('div',k);n.append(node('strong',v));return n;}));
-  const priority={실패:0,검토:1,오류:2};
-  const list=data.runs.filter(r=>el('filter').value==='내 검토 대기'?needsReview(r):el('filter').value==='전체'||r.status===el('filter').value).sort((a,b)=>(priority[a.status]??3)-(priority[b.status]??3));
+  el('inbox-count').textContent=data.waiting;
+  el('history-count').textContent=data.history_count;
+  const list=data.runs;
   if(!list.some(r=>r.id===selected))selected=list[0]?.id;
-  el('queue').replaceChildren(...list.map(r=>{const b=node('button',r.status+' · '+r.text);b.className='question';b.setAttribute('aria-pressed',String(selected===r.id));b.onclick=()=>{selected=r.id;draw();};return b;}));
+  el('queue').replaceChildren(...list.map(r=>{
+    const status=r.human_reviewed?'내 평가 · '+r.status:r.status;
+    const b=node('button',status+' · '+(r.text||'발화 생성 전'));
+    b.className='question'; b.setAttribute('aria-pressed',String(selected===r.id));
+    const time=node('span','행동 응답 · '+timing(r.stage_times?.action));time.className='queue-time';b.append(time);
+    b.onclick=()=>{selected=r.id;draw();};return b;
+  }));
   if(!list.length)el('queue').append(node('p','해당하는 사례가 없습니다.'));
   showDetail();
   const m=data.model;
@@ -154,7 +177,10 @@ function draw(){
   if(m){const link=node('a','학습한 모델 내려받기');link.href='/api/runs/models/'+m.id;el('training').append(document.createElement('br'),link);}
 }
 async function refresh(){
-  const [runs, comparisons]=await Promise.all([api('/api/runs?view='+encodeURIComponent(el('filter').value)+'&page='+page),api('/api/comparisons')]);
+  const request=++refreshId;
+  const params=new URLSearchParams({view,result:el('filter').value,page:String(page)});
+  const [runs, comparisons]=await Promise.all([api('/api/runs?'+params),api('/api/comparisons')]);
+  if(request!==refreshId)return;
   data=runs;draw();
   const select=el('comparison-case');
   if(!select.length){
@@ -201,11 +227,30 @@ async function task(fn,success){
  catch(e){el('notice').textContent=e.message;}
  finally{busy=false;document.querySelector('main').removeAttribute('inert');}
 }
-function start(parent=null){return task(async()=>{const id=crypto.randomUUID();await api('/api/runs',{id,kind:el('scenario').value,text:el('utterance').value,generate:el('generate').checked,parent});selected=id;},'실행 결과를 저장했습니다.');}
+function start(parent=null){
+  return task(async()=>{
+    const id=crypto.randomUUID();
+    const result=await api('/api/runs',{id,kind:el('scenario').value,text:el('utterance').value,generate:el('generate').checked,parent});
+    switchView(result.status==='통과'?'평가 기록':'평가 대기',false);selected=id;
+  },'실행 결과와 응답 시간을 저장했습니다.');
+}
 el('start').onsubmit=e=>{e.preventDefault();start();};
 el('scenario').onchange=()=>{el('utterance').value=data.cases[el('scenario').value].example;};
 el('generate').onchange=()=>{el('utterance').disabled=el('scenario').disabled=el('generate').checked;};
 const updateList=()=>refresh().catch(e=>el('notice').textContent=e.message);
+function switchView(next, reload=true){
+  if(view===next && reload)return;
+  view=next; page=1;selected=null;
+  el('inbox-tab').setAttribute('aria-pressed',String(view==='평가 대기'));
+  el('history-tab').setAttribute('aria-pressed',String(view==='평가 기록'));
+  el('list-heading').textContent=view;
+  const filters=view==='평가 대기'?['실패','검토','오류']:['자동 통과','내 평가'];
+  el('filter').replaceChildren(new Option('전체',''),...filters.map(value=>new Option(value,value)));
+  el('queue').replaceChildren();el('detail').replaceChildren();
+  if(reload)updateList();
+}
+el('inbox-tab').onclick=()=>switchView('평가 대기');
+el('history-tab').onclick=()=>switchView('평가 기록');
 el('filter').onchange=()=>{page=1;updateList();};
 el('prev-page').onclick=()=>{page--;updateList();};
 el('next-page').onclick=()=>{page++;updateList();};

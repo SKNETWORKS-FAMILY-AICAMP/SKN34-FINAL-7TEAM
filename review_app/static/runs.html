@@ -18,7 +18,11 @@
 <label class="check"><input type="checkbox" id="generate"> GPT가 상황과 질문을 자유롭게 생성</label>
 <button class="button primary">실행하고 평가하기</button></form>
 </div></details>
-<div class="workspace"><aside class="panel"><h2>주문 사례</h2><label>결과 필터<select id="filter"><option>내 검토 대기</option><option>전체</option><option>실패</option><option>검토</option><option>오류</option><option>통과</option></select></label>
+<nav class="review-views" aria-label="평가 목록">
+<button id="inbox-tab" type="button" aria-pressed="true" aria-controls="queue">평가 대기 <span id="inbox-count"></span></button>
+<button id="history-tab" type="button" aria-pressed="false" aria-controls="queue">평가 기록 <span id="history-count"></span></button>
+</nav>
+<div class="workspace"><aside class="panel"><h2 id="list-heading">평가 대기</h2><label>목록 필터<select id="filter"><option value="">전체</option><option>실패</option><option>검토</option><option>오류</option></select></label>
 <div id="queue"></div><div class="pagination"><button id="prev-page" class="button">이전</button><span id="page"></span><button id="next-page" class="button">다음</button></div></aside>
 <section class="panel detail"><h2>응대 검토</h2><div id="detail"></div></section></div>
 <p id="notice" role="status"></p><details class="panel settings"><summary>학습 결과와 전후 비교</summary><section class="detail"><h2>미학습 주문 전후 비교</h2>

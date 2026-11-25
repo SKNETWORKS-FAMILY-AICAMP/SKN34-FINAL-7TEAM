@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from store import ROOT, connect
+from review_records import EVENT_SCHEMA, HISTORY, HUMAN, JOIN, PENDING, record_decision, review_events, stage_times
 from final_answer import FinalAnswer, interpret, revision
 from run_cases import CASES, case_spec
 from question_scenarios import OPEN_KIND, make_questions
@@ -54,7 +55,7 @@ CREATE TABLE IF NOT EXISTS run_models(id INTEGER PRIMARY KEY, report TEXT NOT NU
 
 def db():
     con = connect()
-    con.executescript(SCHEMA)
+    con.executescript(SCHEMA + EVENT_SCHEMA)
     return con
 
 
@@ -68,6 +69,10 @@ class Execution(BaseModel):
     text: str = Field(default="", max_length=500)
     generate: bool = False
     parent: UUID | None = None
+
+
+class ReviewNote(BaseModel):
+    feedback: str = Field(default="", max_length=600)
 
 
 class Approval(BaseModel):
@@ -150,25 +155,33 @@ def saved(row):
 
 
 @router.get("")
-def dashboard(view: str = "", page: int = 1):
-    join = """FROM kiosk_runs r LEFT JOIN run_approvals a ON a.run_id=r.id
-              LEFT JOIN triage_log t ON t.run_id=r.id"""
-    pending = "(t.disposition='검토 대기' OR (t.disposition IS NULL AND a.run_id IS NULL AND r.status='검토'))"
+def dashboard(view: str = "", page: int = 1, result: str = ""):
     with closing(db()) as con:
-        args = []
-        where = ""
-        if view == "내 검토 대기":
-            where = " WHERE " + pending
+        con.execute("BEGIN")
+        clauses, args = [], []
+        if view in ("평가 대기", "내 검토 대기"):
+            clauses.append(PENDING)
+        elif view == "평가 기록":
+            clauses.append(HISTORY)
         elif view and view != "전체":
-            where = " WHERE r.status=?"
+            clauses.append("r.status=?")
             args.append(view)
-        matched = con.execute("SELECT COUNT(*) " + join + where, args).fetchone()[0]
+        if result == "내 평가":
+            clauses.append(HUMAN)
+        elif result == "자동 통과":
+            clauses.append(f"r.status='통과' AND NOT {HUMAN}")
+        elif result:
+            clauses.append("r.status=?")
+            args.append(result)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        matched = con.execute("SELECT COUNT(*) " + JOIN + where, args).fetchone()[0]
         last_page = max(1, (matched+49)//50)
         page = min(last_page,max(page,1))
         limit = " LIMIT 50 OFFSET ?" if view else ""
-        runs = [saved(r) for r in con.execute("""SELECT r.*,a.feedback,a.example AS approved_example,
-                a.kind AS approved_kind,a.model_id,t.disposition,t.note AS triage_note """+join+where+
+        runs = [saved(r) for r in con.execute(f"""SELECT r.*,unixepoch(r.created) AS started_epoch,{HUMAN} AS human_reviewed,a.feedback,a.example AS approved_example,
+                a.kind AS approved_kind,a.model_id,t.disposition,t.note AS triage_note """+JOIN+where+
                 " ORDER BY r.rowid DESC"+limit,args+([50*(page-1)] if view else []))]
+        review_events(con, runs)
         aggregates = """SUM(input_tokens) AS input,
             SUM(CASE WHEN p.response_id IS NULL THEN input_tokens*400 + output_tokens*1600
                 ELSE p.nanodollars END) AS nanodollars,
@@ -179,14 +192,19 @@ def dashboard(view: str = "", page: int = 1):
         ids = [r["id"] for r in runs]
         ids += ["final:" + rid for rid in ids]
         scope = " WHERE run_id IN ("+",".join("?" for _ in ids)+")" if ids else " WHERE 0"
-        tokens = [dict(r) for r in con.execute("SELECT run_id,role,"+aggregates+usage_source+
+        tokens = [dict(r) for r in con.execute("SELECT run_id,role,MAX(unixepoch(u.recorded_at)) AS received_epoch,"+aggregates+usage_source+
                    (scope if view else "")+" GROUP BY run_id,role", ids if view else [])]
+        receipts = {}
+        for usage in tokens:
+            receipts.setdefault(usage["run_id"], {})[usage["role"]] = usage["received_epoch"]
+        for run in runs:
+            run["stage_times"] = stage_times(run, receipts.get(run["id"], {}))
         usage_total = dict(con.execute("SELECT "+aggregates+usage_source).fetchone())
         counts = dict(con.execute("SELECT status,COUNT(*) FROM kiosk_runs GROUP BY status"))
-        waiting = con.execute("SELECT COUNT(*) "+join+" WHERE "+pending).fetchone()[0]
+        waiting, history_count = con.execute(f"SELECT COUNT(*) FILTER (WHERE {PENDING}), COUNT(*) FILTER (WHERE {HISTORY}) "+JOIN).fetchone()
         model = con.execute("SELECT id,report FROM run_models ORDER BY id DESC LIMIT 1").fetchone()
     return {"cases": {k: {"title":v[0], "example":v[1]} for k,v in CASES.items()}, "runs":runs,
-            "counts":counts,"waiting":waiting,"page":page,"last_page":last_page,"usage_total":usage_total,
+            "counts":counts,"waiting":waiting,"history_count":history_count,"page":page,"last_page":last_page,"usage_total":usage_total,
             "usage":tokens, "model": {"id":model["id"], **json.loads(model["report"])} if model else None}
 
 
@@ -313,7 +331,7 @@ def execute_case(body, spec_override=None, bulk=False):
                 route = {"실패":"자동 실패","검토":"검토 대기","오류":"실행 오류"}[status]
                 note = ""
             con.execute("INSERT INTO triage_log VALUES (?,?,?)",(rid,route,note))
-    return {"id":rid}
+    return {"id":rid, "status":status}
 
 
 @router.post("/{rid}/final")
@@ -325,11 +343,13 @@ def submit_final(rid: UUID, body: FinalAnswer):
         raise HTTPException(422, "최종 정답을 적어 주세요.")
     with closing(db()) as con:
         row = con.execute("SELECT * FROM kiosk_runs WHERE id=?", (str(rid),)).fetchone()
-        if not row or row["status"] not in {"통과", "실패", "검토"}:
+        if not row or row["status"] not in {"통과", "실패", "검토", "오류"}:
             raise HTTPException(409, "평가가 끝난 사례를 선택해 주세요.")
         if normalize(row["text"]) in RESERVED | training_inputs()[2]:
             raise HTTPException(422, "평가 전용 문장은 학습할 수 없습니다.")
         detail = json.loads(row["detail"])
+        if not all(key in detail for key in ("before", "initial", "expected")):
+            raise HTTPException(422, "재현할 주문 상태가 없습니다. 평가만 기록해 주세요.")
         key = normalize(row["text"]) + "|" + encode(detail["before"])
 
         def current():
@@ -341,6 +361,11 @@ def submit_final(rid: UUID, body: FinalAnswer):
                 if entry["run_id"] == str(rid) and sample.get("authority") == "human" and sample["guidance"] == feedback:
                     return {"model_id": entry["model_id"], "example": sample}
 
+        def disposition():
+            record = con.execute("SELECT disposition,note FROM triage_log WHERE run_id=?", (str(rid),)).fetchone()
+            return tuple(record) if record else None
+
+        original_state = disposition()
         original = current()
         result = already_saved(original)
         if result:
@@ -361,10 +386,10 @@ def submit_final(rid: UUID, body: FinalAnswer):
             result = already_saved(latest)
             if result:
                 return result
-            if (latest["example"] if latest else None) != prior:
+            if (latest["example"] if latest else None) != prior or original_state != disposition():
                 raise HTTPException(409, "처리 중 정답이 변경되었습니다. 새로 고친 뒤 다시 저장해 주세요.")
             saved = save_approval(con, rid, Approval(kind=row["kind"], feedback=feedback), correction=correction)
-            con.execute("INSERT OR REPLACE INTO triage_log VALUES (?,?,?)", (str(rid), "사용자 승인", feedback))
+            record_decision(con, rid, "사용자 승인", feedback)
             return {**saved, "example": json.loads(current()["example"])}
 
 
@@ -373,7 +398,7 @@ def approve(rid: UUID, body: Approval):
     with closing(db()) as con, con:
         con.execute("BEGIN IMMEDIATE")
         result = save_approval(con,rid,body)
-        con.execute("INSERT OR REPLACE INTO triage_log VALUES (?,?,?)",(str(rid),"사용자 승인",body.feedback))
+        record_decision(con, rid, "사용자 승인", body.feedback)
         return result
 
 
@@ -382,7 +407,7 @@ def save_approval(con, rid, body, automatic=False, bulk=False, correction=None):
     if body.kind not in CASES and body.kind != OPEN_KIND:
         raise HTTPException(422, "정답 상황을 선택해 주세요.")
     row = con.execute("SELECT * FROM kiosk_runs WHERE id=?", (str(rid),)).fetchone()
-    if not row or row["status"] not in ("통과","실패","검토"):
+    if not row or (row["status"] not in ("통과","실패","검토") and not (row["status"]=="오류" and correction is not None)):
         raise HTTPException(409, "평가가 끝난 사례를 선택해 주세요.")
     if normalize(row["text"]) in RESERVED:
         raise HTTPException(422, "전후 비교 전용 문장은 승인 사례에 추가할 수 없습니다.")
@@ -455,17 +480,29 @@ def save_approval(con, rid, body, automatic=False, bulk=False, correction=None):
     return {"model_id":model}
 
 
-@router.post("/{rid}/dismiss")
-def dismiss(rid: UUID):
+def close_pending(rid, decision, feedback):
     with closing(db()) as con, con:
         con.execute("BEGIN IMMEDIATE")
-        row = con.execute("""SELECT r.status, t.disposition FROM kiosk_runs r
-            LEFT JOIN triage_log t ON r.id=t.run_id WHERE r.id=?""",(str(rid),)).fetchone()
-        if not row or not (row["disposition"] == "검토 대기" or
-                           (row["disposition"] is None and row["status"]=="검토")):
-            raise HTTPException(409,"검토 대기 사례만 제외할 수 있습니다.")
-        con.execute("INSERT OR REPLACE INTO triage_log VALUES (?,?,?)",(str(rid),"학습 제외",""))
-        return {"status":"학습 제외"}
+        row = con.execute(f"SELECT {PENDING} AS pending,t.disposition,t.note "+JOIN+" WHERE r.id=?", (str(rid),)).fetchone()
+        if not row:
+            raise HTTPException(404, "사례를 찾을 수 없습니다.")
+        if not row["pending"] and (row["disposition"], row["note"]) != (decision, feedback):
+            raise HTTPException(409, "이미 처리한 사례입니다. 평가 기록에서 확인해 주세요.")
+        record_decision(con, rid, decision, feedback)
+    return {"status":decision}
+
+
+@router.post("/{rid}/review-note")
+def review_note(rid: UUID, body: FinalAnswer):
+    feedback = body.feedback.strip()
+    if not feedback:
+        raise HTTPException(422, "평가 내용을 적어 주세요.")
+    return close_pending(rid, "평가 완료", feedback)
+
+
+@router.post("/{rid}/dismiss")
+def dismiss(rid: UUID, body: ReviewNote | None = None):
+    return close_pending(rid, "학습 제외", body.feedback.strip() if body else "")
 
 
 @router.get("/approved.jsonl")
