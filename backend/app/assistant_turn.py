@@ -103,7 +103,7 @@ def catalog_context(catalog, categories):
     }
 
 
-def render_plan(plan, by_id, categories, repository, action):
+def render_plan(plan, by_id, categories, repository, action, evidence=None):
     actions = [dict(step) for step in plan["actions"]]
     last = actions[-1]
     kind = last["type"]
@@ -119,7 +119,18 @@ def render_plan(plan, by_id, categories, repository, action):
             reply = f'{item["name"]} 가격은 {price:,}원이에요.' if isinstance(price, int) else "가격은 카운터 직원에게 문의해 주세요."
         else:
             reply = str(item.get("description_raw") or "메뉴 설명은 카운터 직원에게 문의해 주세요.")[:280]
+    elif kind == "recommend_information":
+        candidates = {item["menu_id"]:item["name"] for item in (evidence or {}).get("caffeine_free_menus", [])}
+        ids = [last["first_menu_id"]]
+        if last["second_menu_id"] is not None:
+            ids.append(last["second_menu_id"])
+        if any(key not in candidates or key not in by_id for key in ids):
+            raise OrderProviderError("invalid_information_recommendation")
+        names = list(dict.fromkeys(candidates[key] for key in ids))
+        actions[-1] = {"type":"inform", "text":"카페인 0mg으로 표시된 음료로는 " + ", ".join(names) + "가 있어요."}
     elif kind == "answer_information":
+        if (evidence or {}).get("caffeine_free_menus"):
+            action = {"type":"inform", "text":"카페인 0mg으로 표시된 음료가 있어요. 어떤 종류를 원하세요?"}
         actions[-1] = action or {"type": "inform", "text": "등록된 자료로 확인하기 어려워요. 직원에게 문의해 주세요."}
     elif kind == "staff_request":
         reply = plan["customer_reply"] or "카운터 직원에게 요청해 주세요."
@@ -163,21 +174,23 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
                 "transcript": turn.transcript, "history": history, "state": state,
                 "matched_menu_ids": [item["menu_id"] for item in evidence["menus"]],
                 "registered_information_available": action is not None,
+                **({"caffeine_free_menus": evidence["caffeine_free_menus"]} if evidence.get("caffeine_free_requested") else {}),
             })
             actions = plan["actions"]
             validate_plan(actions, by_id, categories, state["cart"])
+            rendered = render_plan(plan, by_id, categories, repository, action, evidence)
         except OrderProviderError:
             return {**result, "source": "unavailable", "actions": [
                 {"type": "inform", "text": "지금 음성 주문을 처리하지 못했어요. 다시 말씀하시거나 화면에서 골라 주세요."},
             ]}
-        return {**result, "source": "openai", **render_plan(plan, by_id, categories, repository, action)}
+        return {**result, "source": "openai", **rendered}
     if action:
         return {**result, "source": "local_information", "actions": [action], "evidence": evidence}
     return {"version": turn.version, "mode": "rules", "evidence": evidence}
 
 
 def validate_plan(actions, catalog, categories, cart=()):
-    information = {"store_info", "menu_details", "answer_information", "staff_request", "off_topic", "cannot_help", "set_boundary", "acknowledge"}
+    information = {"store_info", "menu_details", "answer_information", "recommend_information", "staff_request", "off_topic", "cannot_help", "set_boundary", "acknowledge"}
     terminal = information | {"ask", "open_checkout", "request_cancel", "show_category"}
     line_ids = {line.get("line_id") for line in cart}
     for index, action in enumerate(actions):

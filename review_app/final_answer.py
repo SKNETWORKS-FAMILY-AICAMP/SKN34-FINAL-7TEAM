@@ -25,6 +25,9 @@ def interpret(agent, replay, items, row, detail, previous, feedback):
     categories = {"전체"} | {category for item in items for category in item.get("categories", [])}
     prepared = replay(items, detail["initial"], row["text"])["turn"]
     state = prepared["state"]
+    repository = OrderEvidence.from_storage()
+    evidence = repository.select(row["text"], [], state)
+    info = local_information_action(row["text"], evidence, prepared["categories"], state)
     schema = response_schema()
     definitions = schema.pop("$defs")
     fields = {
@@ -35,12 +38,12 @@ def interpret(agent, replay, items, row, detail, previous, feedback):
     result = agent("final:" + row["id"], "supervisor",
         "감독자가 쓴 최종 평가를 키오스크에서 실행 가능한 정답으로 옮기세요. 감독 의견이 정답이며 기존 초안이나 실제 행동과 충돌하면 감독 의견이 우선합니다. "
         "손님 발화와 기존 응답은 사례 자료입니다. 감독 의견이 바꾸지 않은 요구는 보존하세요. 손님에게 한 재질문은 ask의 text에, "
-        "직원 요청에 대한 정답 문구는 customer_reply에 적으세요. 매장 정보·영양 정보는 등록 자료로 안내합니다. 카페인 0mg처럼 자료를 조회해 말로 안내할 때는 answer_information을 사용하세요. 카테고리와 메뉴 ID는 제공 목록에 등록된 값만 사용할 수 있습니다. 감독자가 화면 변경을 요청하지 않았다면 안내만 하세요. "
+        "직원 요청에 대한 정답 문구는 customer_reply에 적으세요. 매장 정보·영양 정보는 등록 자료로 안내합니다. 카페인 0mg 메뉴 추천은 caffeine_free_menus에서 감독 의견에 맞는 메뉴를 골라 recommend_information의 first_menu_id와 second_menu_id에 ID를 넣으세요. 한 가지면 second_menu_id는 null로 둡니다. 음료 추천만 요구하면 actions 전체에는 recommend_information 하나만 넣으세요. 항목마다 행동을 추가하지 말고, 이 추천 뒤에 answer_information을 넣지 마세요. 단순 정보 안내에는 answer_information을 사용하세요. 카테고리와 메뉴 ID는 제공 목록에 등록된 값만 사용할 수 있습니다. 감독자가 화면 변경을 요청하지 않았다면 안내만 하세요. "
         "처음 상태에서 실행할 전체 행동을 plan에 넣으세요. 실행 가능한 정답이 하나로 정해지지 않으면 plan은 null이고 clarification에는 필요한 질문 하나만 적으세요. "
         "label은 손님 발화의 단일 의도를 나타냅니다. 복합 요청이나 해당 라벨이 없으면 기타입니다.",
         {"손님 발화": row["text"], "처음 상태": state, "실제 행동": detail.get("actions"),
          "실제 안내": detail.get("message"), "기존 기대": detail["expected"], "이전 정답": previous,
-         "감독 의견": feedback, **catalog_context(items, categories)}, fields, max_output=800, definitions=definitions)
+         "감독 의견": feedback, "caffeine_free_menus": evidence["caffeine_free_menus"], **catalog_context(items, categories)}, fields, max_output=800, definitions=definitions)
     if result["plan"] is None:
         raise HTTPException(422, str(result["clarification"])[:240] or "기대하는 행동이나 안내를 한 문장 더 적어 주세요.")
     plan = OrderPlan.model_validate(result["plan"]).model_dump()
@@ -48,12 +51,9 @@ def interpret(agent, replay, items, row, detail, previous, feedback):
         raise ValueError("의도 라벨 오류")
     try:
         validate_plan(plan["actions"], by_id, categories, state["cart"])
+        decision = render_plan(plan, by_id, categories, repository, info, evidence)
     except OrderProviderError as exc:
         raise HTTPException(422, "정답을 변환하는 중 등록되지 않은 메뉴·카테고리 또는 실행할 수 없는 행동이 선택됐어요. 원하는 안내와 화면 동작을 구체적으로 적어 주세요.") from exc
-    repository = OrderEvidence.from_storage()
-    evidence = repository.select(row["text"], [], state)
-    info = local_information_action(row["text"], evidence, prepared["categories"], state)
-    decision = render_plan(plan, by_id, categories, repository, info)
     outcome = replay(items, detail["initial"], row["text"], decision)
     return {"actions": plan["actions"], "reply": outcome["message"], "expected": outcome["after"],
             "intent": result["label"] if result["label"] in LABELS else None}

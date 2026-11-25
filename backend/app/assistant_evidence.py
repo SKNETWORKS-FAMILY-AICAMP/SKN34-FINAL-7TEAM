@@ -139,9 +139,9 @@ class OrderEvidence:
                     continue
                 caffeine = (item.get("menu_facts", {}).get("nutrition") or {}).get("caffeine") or {}
                 if caffeine.get("status") == "available" and caffeine.get("unit") == "mg" and caffeine.get("value") == 0:
-                    caffeine_free.append(item["name"])
+                    caffeine_free.append({"menu_id":item["id"],"name":item["name"],"categories":item.get("categories",[])})
         return {
-            "caffeine_free_menus": list(dict.fromkeys(caffeine_free))[:3],
+            "caffeine_free_menus": caffeine_free,
             "menu_topics": topics, "menu_status": "ambiguous" if len(ids) > 1 else "available" if ids
             else ("need_menu" if self.menus else "unavailable") if topics else "none",
             "match_count": len(ids), "decaf_requested": decaf,
@@ -178,7 +178,7 @@ def local_information_action(transcript, evidence, categories, state):
             replies.append("요일이나 추가 매장 정보는 직원에게 문의해 주세요.")
         return {"type": "inform", "text": " ".join(replies) or "직원에게 문의해 주세요."}
     if evidence.get("caffeine_free_requested") and not matches and set(topics) <= {"caffeine"}:
-        names = evidence.get("caffeine_free_menus", [])
+        names = list(dict.fromkeys(item["name"] for item in evidence.get("caffeine_free_menus", [])))[:3]
         if names:
             return {"type": "inform", "text": "메뉴 정보에 카페인 0mg으로 표시된 음료로는 " + ", ".join(names) + "가 있어요."}
         return {"type": "inform", "text": "카페인 0mg으로 확인할 수 있는 음료는 직원에게 문의해 주세요."}

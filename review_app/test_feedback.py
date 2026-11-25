@@ -99,6 +99,42 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual(history[0]["reviews"][0]["feedback"], feedback)
         self.assertEqual(review.dashboard("평가 대기")["runs"], [])
 
+    def test_written_drink_feedback_changes_a_new_order_reply(self):
+        text = "애가 마실 건데요, 카페인 없는 건 뭐 있어요?"
+        before = review.replay(self.items, [], text)["before"]
+        detail = {"initial":[], "before":before, "expected":before}
+        with closing(review.db()) as con, con:
+            con.execute("UPDATE kiosk_runs SET kind='customer',text=?,detail=? WHERE id=?",
+                        (text, review.encode(detail), str(self.rid)))
+
+        def recommendation(payload, name):
+            candidate = next(item for item in payload["caffeine_free_menus"] if item["name"] == name)
+            return {"actions":[{"type":"recommend_information","first_menu_id":candidate["menu_id"],"second_menu_id":None}],
+                    "customer_reply":None}
+
+        def interpreter(run_id, role, instructions, payload, fields, **kwargs):
+            self.assertIn("스무디", payload["감독 의견"])
+            return {"plan":recommendation(payload, "블루베리요거트스무디"),"label":"기타","clarification":""}
+
+        def decide(key, payload):
+            guidance = [item["guidance"] for item in payload.get("approved_examples", [])]
+            name = "블루베리요거트스무디" if any("스무디" in note for note in guidance) else "무카페인 오르조라떼"
+            return recommendation(payload, name)
+
+        fresh_text = "우리 손주가 마실 건디 카페인 없는 음료 뭐 있소?"
+        fresh = review.replay(self.items, [], fresh_text)
+        turn = review.OrderAssistantTurn.model_validate(fresh["turn"])
+        with patch.object(planner,"decide_order", side_effect=decide), patch.object(review,"agent", side_effect=interpreter):
+            original = planner.assistant_turn(turn)
+            saved = review.submit_final(self.rid, review.FinalAnswer(feedback="아이가 마실 거니 카페인 0mg인 스무디를 추천하세요."))
+            updated = planner.assistant_turn(turn)
+        self.assertIn("무카페인 오르조라떼", original["actions"][0]["text"])
+        self.assertIn("블루베리요거트스무디", saved["example"]["reply"])
+        self.assertEqual(saved["example"]["authority"], "human")
+        outcome = review.replay(self.items, [], fresh_text, updated)
+        self.assertIn("블루베리요거트스무디", outcome["message"])
+        self.assertEqual(outcome["after"], fresh["before"])
+
     def test_zero_caffeine_reply_uses_registered_drinks(self):
         from backend.app.assistant_evidence import OrderEvidence, local_information_action
         def menu(name, caffeine, group="음료"):

@@ -88,7 +88,7 @@ def select_examples(text, state, history):
         shared_cue = any(re.search(CUES[i], candidate) for i in cues)
         if query != candidate and lexical < .13 and not shared_cue:
             continue
-        score = 2 * (query == candidate) + lexical + .35 * shared_cue
+        score = 2 * (query == candidate) + lexical + .35 * shared_cue + .25 * (row.get("authority") == "human")
         before = row.get("before", {})
         if before:
             score += .16 * (bool(before.get("cart")) == bool(state["cart"]))
