@@ -9,12 +9,11 @@ from urllib.request import Request, urlopen
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
-DEFAULT_MODEL = "gpt-5.4"
-DEFAULT_ORDER_MODEL = "gpt-6.2-sol"
+DEFAULT_MODEL = "gpt-6.2-sol"
 
 
 def order_model():
-    return os.environ.get("CAIFE_OPENAI_ORDER_MODEL") or DEFAULT_ORDER_MODEL
+    return os.environ.get("CAIFE_OPENAI_ORDER_MODEL") or DEFAULT_MODEL
 
 
 class StrictModel(BaseModel):

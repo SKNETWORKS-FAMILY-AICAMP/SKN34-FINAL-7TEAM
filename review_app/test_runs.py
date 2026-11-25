@@ -64,12 +64,12 @@ class OrderRunTest(unittest.TestCase):
         from backend.app.openai_order import order_model
         with patch.dict(os.environ, clear=True):
             for role in ("question_generator", "supervisor"):
-                self.assertEqual(review.review_model(role), "gpt-5.4")
+                self.assertEqual(review.review_model(role), "gpt-6.2-sol")
             self.assertEqual(order_model(), "gpt-6.2-sol")
             self.assertEqual(review.review_model("action_generator"), order_model())
             os.environ["CAIFE_OPENAI_ORDER_MODEL"] = "custom-order-model"
             self.assertEqual(review.review_model("action_generator"), order_model())
-            self.assertEqual(review.review_model("supervisor"), "gpt-5.4")
+            self.assertEqual(review.review_model("supervisor"), "gpt-6.2-sol")
 
     def test_execution_approval_training_and_rerun(self):
         quantity = 3

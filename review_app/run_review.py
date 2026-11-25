@@ -123,7 +123,7 @@ def agent(run_id, role, instructions, payload, fields, max_output=350, definitio
     data = {"model": review_model(role), "store": False,
             "instructions": instructions, "input": encode(payload), "max_output_tokens": max_output,
             "text": {"format": {"type": "json_schema", "name": role, "strict": True, "schema": schema}}}
-    if data["model"].startswith("gpt-5.4"):
+    if data["model"].startswith(("gpt-5.4", "gpt-6.")):
         data["reasoning"] = {"effort": "medium"}
         # The Responses API counts reasoning and visible JSON in the same limit.
         data["max_output_tokens"] += 2400

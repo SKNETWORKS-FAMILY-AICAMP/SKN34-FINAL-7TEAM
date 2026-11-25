@@ -39,8 +39,8 @@ services:
     environment:
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       CAIFE_OPENAI_ORDER_MODEL: "${CAIFE_OPENAI_ORDER_MODEL:-gpt-6.2-sol}"
-      CAIFE_QUESTION_MODEL: "${CAIFE_QUESTION_MODEL:-gpt-5.4}"
-      CAIFE_JUDGE_MODEL: "${CAIFE_JUDGE_MODEL:-gpt-5.4}"
+      CAIFE_QUESTION_MODEL: "${CAIFE_QUESTION_MODEL:-gpt-6.2-sol}"
+      CAIFE_JUDGE_MODEL: "${CAIFE_JUDGE_MODEL:-gpt-6.2-sol}"
       CAIFE_PROJECT_ROOT: /app
       CAIFE_REVIEW_DB: /app/review_data/reviews.sqlite3
     ports:
