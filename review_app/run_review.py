@@ -275,6 +275,8 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None):
             detail["examples_used"] = example_ids
             detail["source"] = decision.get("source","rules")
             detail["actions"] = decision.get("actions", [])
+            if "planned_actions" in decision:
+                detail["planned_actions"] = decision["planned_actions"]
             if detail["source"] != "openai":
                 raise ValueError("GPT 행동 응답을 받지 못했습니다. 리뷰 서비스의 API 설정과 연결 상태를 확인해 주세요.")
             actual = replay(items, spec["initial"], text, decision)
@@ -305,9 +307,9 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None):
                 "손님이 지정한 조건이 실제 행동과 손님이 들은 안내에서 모두 누락되면 실패입니다. 등록되지 않은 옵션은 지원 여부를 알리거나 재질문해야 합니다. "
                 "옵션을 생략해도 된다는 생성 기준은 손님의 명시적 요청보다 우선하지 않습니다. "
                 "감독 확정 정답이 있으면 행동과 안내는 그 정답을 기준으로 평가하고 생성 초안이 충돌하면 초안을 무시하세요. "
-                "판단 근거가 확실한 경우에만 certain을 true로 쓰세요. 짧은 한국어 근거를 남기세요. 다음은 평가 대상 직원의 응대 원칙입니다. " + RESPONSE_BOUNDARIES,
+                "판단 근거가 확실한 경우에만 certain을 true로 쓰세요. 짧은 한국어 근거를 남기세요. 선택한 행동은 에이전트가 정한 동작이고 실행한 행동은 화면에서 실제 적용한 동작입니다. 화면 버튼 안내나 메뉴 조회는 실행할 때 inform으로 변환됩니다. 안내와 화면 변화가 기대에 맞으면 이 변환 자체는 오류가 아닙니다. 다음은 평가 대상 직원의 응대 원칙입니다. " + RESPONSE_BOUNDARIES,
                 {"발화":text,"상황":spec["title"],"기준 발화":text if revised_expected else spec["example"],"기대":spec["expected"],"등록된 영업시간":hours,
-                 "이전 상태":detail["before"],"실제":actual,"실행한 행동":detail["actions"],"감독 의견":detail.get("feedback",""),"감독 확정 정답":detail.get("human_reference"),**generated_criteria},
+                 "이전 상태":detail["before"],"실제":actual,"실행한 행동":detail["actions"],"선택한 행동":detail.get("planned_actions"),"감독 의견":detail.get("feedback",""),"감독 확정 정답":detail.get("human_reference"),**generated_criteria},
                 {"verdict":{"type":"string","enum":["통과","실패","검토"]}, "certain":{"type":"boolean"}, "reason":{"type":"string"}})
         detail["reason"] = judge["reason"]
         if judge["verdict"] not in ("통과","실패","검토"):

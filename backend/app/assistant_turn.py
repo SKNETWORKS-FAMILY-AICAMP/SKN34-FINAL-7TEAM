@@ -103,7 +103,23 @@ def catalog_context(catalog, categories):
     }
 
 
-def render_plan(plan, by_id, categories, repository, action, evidence=None):
+def previous_screen_reply(state):
+    phase = state["phase"]
+    if phase == "menu":
+        warning = " 담은 메뉴가 있으면 지울지 먼저 확인해요." if state["cart"] else ""
+        return "메뉴판 위쪽의 ‘처음으로’를 누르면 시작 화면으로 돌아갈 수 있어요." + warning
+    return {
+        "home": "지금은 시작 화면이에요.",
+        "options": "아래쪽의 ‘취소’를 누르면 이 메뉴의 옵션 창을 닫고 메뉴판으로 돌아갈 수 있어요.",
+        "review": "아래쪽의 ‘메뉴로 돌아가기’를 누르세요. 담은 메뉴는 그대로예요.",
+        "supplies": "아래쪽의 ‘이전’을 누르면 주문 확인 화면으로 돌아가요.",
+        "payment": "아래쪽의 ‘이전’을 누르면 일회용품 선택 화면으로 돌아가요.",
+        "confirm": "아래쪽의 ‘이전’을 누르면 결제 방법 선택 화면으로 돌아가요.",
+        "cancel_confirmation": "‘계속 주문하기’를 누르면 담은 메뉴를 유지하고 메뉴판으로 돌아가요.",
+    }[phase]
+
+
+def render_plan(plan, by_id, categories, repository, action, evidence=None, state=None):
     actions = [dict(step) for step in plan["actions"]]
     last = actions[-1]
     kind = last["type"]
@@ -147,6 +163,8 @@ def render_plan(plan, by_id, categories, repository, action, evidence=None):
         reply = plan["customer_reply"] or "카운터 직원에게 요청해 주세요."
     elif kind == "off_topic":
         reply = "저는 카페 주문과 매장 이용을 도와드리는 직원이에요. 그 질문에는 답해 드리기 어려워요."
+    elif kind == "previous_screen_help":
+        actions[-1] = {"type": "inform", "text": previous_screen_reply(state)}
     elif kind == "acknowledge":
         reply = "네, 편하게 계세요. 주문하실 때 말씀해 주세요."
     elif kind == "set_boundary":
@@ -189,25 +207,25 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
             })
             actions = plan["actions"]
             validate_plan(actions, by_id, categories, state["cart"])
-            rendered = render_plan(plan, by_id, categories, repository, action, evidence)
+            rendered = render_plan(plan, by_id, categories, repository, action, evidence, state)
         except OrderProviderError:
             return {**result, "source": "unavailable", "actions": [
                 {"type": "inform", "text": "지금 음성 주문을 처리하지 못했어요. 다시 말씀하시거나 화면에서 골라 주세요."},
             ]}
-        return {**result, "source": "openai", **rendered}
+        return {**result, "source": "openai", "planned_actions": actions, **rendered}
     if action:
         return {**result, "source": "local_information", "actions": [action], "evidence": evidence}
     return {"version": turn.version, "mode": "rules", "evidence": evidence}
 
 
 def validate_plan(actions, catalog, categories, cart=()):
-    information = {"store_info", "menu_details", "answer_information", "recommend_information", "staff_request", "off_topic", "cannot_help", "set_boundary", "acknowledge"}
+    information = {"store_info", "menu_details", "answer_information", "recommend_information", "staff_request", "off_topic", "cannot_help", "set_boundary", "acknowledge", "previous_screen_help"}
     terminal = information | {"ask", "open_checkout", "request_cancel", "show_category"}
     line_ids = {line.get("line_id") for line in cart}
     for index, action in enumerate(actions):
         kind = action["type"]
         if (kind in terminal and index != len(actions) - 1
-                or kind in {"cannot_help", "off_topic", "set_boundary", "acknowledge"} and len(actions) != 1):
+                or kind in {"cannot_help", "off_topic", "set_boundary", "acknowledge", "previous_screen_help"} and len(actions) != 1):
             raise OrderProviderError("invalid_sequence")
         if kind == "show_category" and action["category"] not in categories:
             raise OrderProviderError("invalid_category")

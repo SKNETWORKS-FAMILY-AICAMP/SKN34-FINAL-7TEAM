@@ -173,6 +173,22 @@ class FeedbackTest(unittest.TestCase):
         self.assertIn("블루베리요거트스무디", outcome["message"])
         self.assertEqual(outcome["after"], fresh["before"])
 
+    def test_previous_screen_help_saves_guidance_without_changing_cart(self):
+        self.assertIn("메뉴로 돌아가기", planner.previous_screen_reply({"phase":"review","cart":[]}))
+        self.assertIn("취소", planner.previous_screen_reply({"phase":"options","cart":[]}))
+        answer = {"actions":[{"type":"previous_screen_help"}],"customer_reply":None}
+        response = {"plan":answer,"label":"화면_조작","clarification":""}
+        with patch.object(review,"agent",return_value=response), patch.object(planner,"decide_order",return_value=answer):
+            saved = review.submit_final(self.rid,review.FinalAnswer(feedback="이전 화면으로 가는 버튼을 안내하세요."))
+            turn = review.OrderAssistantTurn.model_validate(self.prepared["turn"])
+            result = planner.assistant_turn(turn)
+        self.assertIn("처음으로", saved["example"]["reply"])
+        self.assertIn("지울지 먼저 확인", saved["example"]["reply"])
+        actual = review.replay(self.items,self.spec["initial"],self.text,result)
+        self.assertEqual(result["planned_actions"],answer["actions"])
+        self.assertEqual(actual["message"], saved["example"]["reply"])
+        self.assertEqual(actual["after"],self.prepared["before"])
+
     def test_temperature_feedback_uses_catalog_variants(self):
         text = "유자차는 뜨거운 걸로는 없어요? 차가운 것만 되나 해서요."
         before = review.replay(self.items,[],text)["before"]
