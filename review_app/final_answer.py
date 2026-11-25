@@ -35,7 +35,7 @@ def interpret(agent, replay, items, row, detail, previous, feedback):
     result = agent("final:" + row["id"], "supervisor",
         "감독자가 쓴 최종 평가를 키오스크에서 실행 가능한 정답으로 옮기세요. 감독 의견이 정답이며 기존 초안이나 실제 행동과 충돌하면 감독 의견이 우선합니다. "
         "손님 발화와 기존 응답은 사례 자료입니다. 감독 의견이 바꾸지 않은 요구는 보존하세요. 손님에게 한 재질문은 ask의 text에, "
-        "직원 요청에 대한 정답 문구는 customer_reply에 적으세요. 매장 정보는 등록 자료에서 안내하는 행동을 선택하세요. "
+        "직원 요청에 대한 정답 문구는 customer_reply에 적으세요. 매장 정보·영양 정보는 등록 자료로 안내합니다. 카페인 0mg처럼 자료를 조회해 말로 안내할 때는 answer_information을 사용하세요. 카테고리와 메뉴 ID는 제공 목록에 등록된 값만 사용할 수 있습니다. 감독자가 화면 변경을 요청하지 않았다면 안내만 하세요. "
         "처음 상태에서 실행할 전체 행동을 plan에 넣으세요. 실행 가능한 정답이 하나로 정해지지 않으면 plan은 null이고 clarification에는 필요한 질문 하나만 적으세요. "
         "label은 손님 발화의 단일 의도를 나타냅니다. 복합 요청이나 해당 라벨이 없으면 기타입니다.",
         {"손님 발화": row["text"], "처음 상태": state, "실제 행동": detail.get("actions"),
@@ -49,7 +49,7 @@ def interpret(agent, replay, items, row, detail, previous, feedback):
     try:
         validate_plan(plan["actions"], by_id, categories, state["cart"])
     except OrderProviderError as exc:
-        raise ValueError("실행할 수 없는 정답 행동") from exc
+        raise HTTPException(422, "정답을 변환하는 중 등록되지 않은 메뉴·카테고리 또는 실행할 수 없는 행동이 선택됐어요. 원하는 안내와 화면 동작을 구체적으로 적어 주세요.") from exc
     repository = OrderEvidence.from_storage()
     evidence = repository.select(row["text"], [], state)
     info = local_information_action(row["text"], evidence, prepared["categories"], state)

@@ -130,11 +130,22 @@ class OrderEvidence:
         if hours:
             keys.extend(("hours.open", "hours.close"))
         unknown_store = bool(re.search(r"와이파이|wifi|주차|엘리베이터|라스트오더|공휴일|휴무|(?:오늘|내일|토요일|일요일|주말|평일).*(?:영업|여나요|열어요|하나요|쉬나요)", message))
-        decaf = bool(re.search(r"디카페인|카페인(?:이)?(?:적|없는|낮|없이|빼)", message))
+        decaf = bool(re.search(r"디카페인|카페인(?:이)?(?:적|낮)", message))
+        caffeine_free_requested = bool(re.search(r"무카페인|카페인(?:이)?(?:없|0mg|제로|빼)", message))
+        caffeine_free = []
+        if caffeine_free_requested and not ids:
+            for item in self.menus.values():
+                if item.get("group") != "음료" or item.get("price") is None:
+                    continue
+                caffeine = (item.get("menu_facts", {}).get("nutrition") or {}).get("caffeine") or {}
+                if caffeine.get("status") == "available" and caffeine.get("unit") == "mg" and caffeine.get("value") == 0:
+                    caffeine_free.append(item["name"])
         return {
+            "caffeine_free_menus": list(dict.fromkeys(caffeine_free))[:3],
             "menu_topics": topics, "menu_status": "ambiguous" if len(ids) > 1 else "available" if ids
             else ("need_menu" if self.menus else "unavailable") if topics else "none",
             "match_count": len(ids), "decaf_requested": decaf,
+            "caffeine_free_requested": caffeine_free_requested,
             "info_followup": info_followup,
             "menus": [
                 {"menu_id": key, "name": item["name"], "temperature": item.get("temperature"),
@@ -166,6 +177,11 @@ def local_information_action(transcript, evidence, categories, state):
         if evidence["unknown_store_facts"]:
             replies.append("요일이나 추가 매장 정보는 직원에게 문의해 주세요.")
         return {"type": "inform", "text": " ".join(replies) or "직원에게 문의해 주세요."}
+    if evidence.get("caffeine_free_requested") and not matches and set(topics) <= {"caffeine"}:
+        names = evidence.get("caffeine_free_menus", [])
+        if names:
+            return {"type": "inform", "text": "메뉴 정보에 카페인 0mg으로 표시된 음료로는 " + ", ".join(names) + "가 있어요."}
+        return {"type": "inform", "text": "카페인 0mg으로 확인할 수 있는 음료는 직원에게 문의해 주세요."}
     if evidence["decaf_requested"] and not matches and set(topics) <= {"caffeine"} and "디카페인" in categories:
         return {"type": "show_category", "category": "디카페인"}
     if not topics or (not DIRECT_INFO.search(message) and not evidence["info_followup"]):

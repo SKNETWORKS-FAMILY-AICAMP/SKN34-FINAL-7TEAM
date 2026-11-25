@@ -99,12 +99,26 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual(history[0]["reviews"][0]["feedback"], feedback)
         self.assertEqual(review.dashboard("평가 대기")["runs"], [])
 
+    def test_zero_caffeine_reply_uses_registered_drinks(self):
+        from backend.app.assistant_evidence import OrderEvidence, local_information_action
+        def menu(name, caffeine, group="음료"):
+            facts = {"status":"available","unit":"mg","value":caffeine}
+            return {"id":name,"name":name,"group":group,"price":2000,
+                    "menu_facts":{"nutrition":{"caffeine":facts}}}
+        repository = OrderEvidence([menu("디카페인 커피",2),menu("딸기라떼",0),menu("쿠키",0,"푸드")],[],{})
+        text = "애가 마실 건데요, 카페인 없는 건 뭐 있어요?"
+        action = local_information_action(text,repository.select(text,[],{}),["디카페인"],{})
+        self.assertEqual(action["type"],"inform")
+        self.assertIn("딸기라떼",action["text"])
+        self.assertNotIn("디카페인 커피",action["text"])
+        self.assertNotIn("쿠키",action["text"])
+
     def test_unclear_invalid_and_stale_final_do_not_replace_the_answer(self):
         from fastapi import HTTPException
         unclear = {"plan":None,"clarification":"몇 잔으로 바꿀까요?","label":"기타"}
         bad = {"plan":{"customer_reply":None,"actions":[{"type":"open_checkout"},{"type":"request_cancel"}]},
                "clarification":"","label":"기타"}
-        for proposed, status in [(unclear,422),(bad,502)]:
+        for proposed, status in [(unclear,422),(bad,422)]:
             with patch.object(review,"agent",return_value=proposed), self.assertRaises(HTTPException) as error:
                 review.submit_final(self.rid, review.FinalAnswer(feedback="다시 바꿔 주세요."))
             self.assertEqual(error.exception.status_code,status)
