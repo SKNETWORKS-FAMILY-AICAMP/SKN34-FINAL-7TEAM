@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from store import ROOT, connect
-from review_records import EVENT_SCHEMA, HISTORY, HUMAN, JOIN, PENDING, RERUN_PASSED, record_decision, review_events, stage_times
+from review_records import CASE_COMPLETED, EVENT_SCHEMA, HISTORY, HUMAN, JOIN, PENDING, RERUN_PASSED, record_decision, review_events, stage_times
 from final_answer import FinalAnswer, interpret, revision
 from run_cases import CASES, case_spec
 from question_scenarios import OPEN_KIND, make_questions
@@ -180,7 +180,7 @@ def dashboard(view: str = "", page: int = 1, result: str = ""):
         last_page = max(1, (matched+49)//50)
         page = min(last_page,max(page,1))
         limit = " LIMIT 50 OFFSET ?" if view else ""
-        runs = [saved(r) for r in con.execute(f"""SELECT r.*,unixepoch(r.created) AS started_epoch,{HUMAN} AS human_reviewed,{RERUN_PASSED} AS rerun_passed,a.feedback,a.example AS approved_example,
+        runs = [saved(r) for r in con.execute(f"""SELECT r.*,unixepoch(r.created) AS started_epoch,{HUMAN} AS human_reviewed,{RERUN_PASSED} AS rerun_passed,{CASE_COMPLETED} AS case_completed,a.feedback,a.example AS approved_example,
                 a.kind AS approved_kind,a.model_id,t.disposition,t.note AS triage_note """+JOIN+where+
                 " ORDER BY r.rowid DESC"+limit,args+([50*(page-1)] if view else []))]
         review_events(con, runs)

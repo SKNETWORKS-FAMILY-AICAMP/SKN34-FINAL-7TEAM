@@ -124,7 +124,7 @@ function showDetail() {
       drafts.delete(r.id);
       if(recordOnly)return '피드백을 평가 기록에 저장했습니다.';
       const result=saved.reevaluation;
-      switchView(result.status==='통과'?'평가 기록':'평가 대기',false);
+      switchView('평가 기록',false);
       selected=result.id;
       return '정답을 저장했습니다. 재평가 결과 · '+result.status;
     });};
@@ -153,9 +153,9 @@ function showDetail() {
   if(d.examples_used)field(dl,'참고한 승인 사례',d.examples_used.length+'건');
   if(gen)field(dl,'질문 생성 모델',gen.model);
   if(r.triage_note && r.disposition!=='사용자 승인')field(dl,'처리 사유',r.triage_note);
-  const retry=node('button','같은 발화로 다시 실행');retry.className='button';retry.onclick=()=>start(r.id);audit.append(retry);
+  const retry=node('button','같은 발화로 다시 실행');retry.className='button';retry.onclick=()=>start(r.id,!needsReview(r));audit.append(retry);
 }
-function needsReview(r){return !r.human_reviewed && !r.rerun_passed && ['실패','검토','오류'].includes(r.status);}
+function needsReview(r){return !r.human_reviewed && !r.case_completed && ['실패','검토','오류'].includes(r.status);}
 function draw(){
   const counts=data.counts, passed=counts['통과']??0, failed=counts['실패']??0, review=counts['검토']??0;
   const completed=passed+failed+review;
@@ -169,7 +169,7 @@ function draw(){
   const list=data.runs;
   if(!list.some(r=>r.id===selected))selected=list[0]?.id;
   el('queue').replaceChildren(...list.map(r=>{
-    const status=r.human_reviewed?'내 평가 · '+r.status:r.rerun_passed?'재실행 통과':r.status;
+    const status=r.human_reviewed?'내 평가 · '+r.status:r.rerun_passed?'재실행 통과':r.case_completed?'처리 이력 · '+r.status:r.status;
     const b=node('button',status+' · '+(r.text||'발화 생성 전'));
     b.className='question'; b.setAttribute('aria-pressed',String(selected===r.id));
     const time=node('span','행동 응답 · '+timing(r.stage_times?.action));time.className='queue-time';b.append(time);
@@ -232,11 +232,11 @@ async function task(fn,success){
  catch(e){el('notice').textContent=e.message;}
  finally{busy=false;document.querySelector('main').removeAttribute('inert');}
 }
-function start(parent=null){
+function start(parent=null, completedCase=false){
   return task(async()=>{
     const id=crypto.randomUUID();
     const result=await api('/api/runs',{id,kind:el('scenario').value,text:el('utterance').value,generate:el('generate').checked,parent});
-    switchView(result.status==='통과'?'평가 기록':'평가 대기',false);selected=id;
+    switchView(completedCase||result.status==='통과'?'평가 기록':'평가 대기',false);selected=id;
   },'실행 결과와 응답 시간을 저장했습니다.');
 }
 el('start').onsubmit=e=>{e.preventDefault();start();};

@@ -11,8 +11,27 @@ RERUN_PASSED = """(r.status IN ('실패','검토','오류') AND EXISTS (
         SELECT child.id,child.status FROM kiosk_runs child JOIN retries ON child.parent=retries.id
     )
     SELECT 1 FROM retries WHERE status='통과'))"""
-PENDING = f"(r.status IN ('실패','검토','오류') AND NOT {HUMAN} AND NOT {RERUN_PASSED})"
-HISTORY = f"(r.status='통과' OR {HUMAN} OR {RERUN_PASSED})"
+CASE_COMPLETED = """(r.status IN ('실패','검토','오류') AND EXISTS (
+    WITH RECURSIVE ancestors(id,parent) AS (
+        SELECT r.id,r.parent
+        UNION ALL
+        SELECT original.id,original.parent FROM kiosk_runs original JOIN ancestors ON original.id=ancestors.parent
+    ), attempts(id,status) AS (
+        SELECT root.id,root.status FROM kiosk_runs root
+        JOIN ancestors ON root.id=ancestors.id WHERE ancestors.parent IS NULL
+        UNION ALL
+        SELECT child.id,child.status FROM kiosk_runs child JOIN attempts ON child.parent=attempts.id
+    )
+    SELECT 1 FROM attempts
+    LEFT JOIN triage_log decision ON decision.run_id=attempts.id
+    LEFT JOIN run_approvals approval ON approval.run_id=attempts.id
+    WHERE attempts.status='통과'
+       OR decision.disposition IN ('사용자 승인','학습 제외','평가 완료')
+       OR (decision.disposition IS NULL AND approval.run_id IS NOT NULL)
+       OR json_extract(approval.example, '$.authority')='human'
+))"""
+PENDING = f"(r.status IN ('실패','검토','오류') AND NOT {HUMAN} AND NOT {CASE_COMPLETED})"
+HISTORY = f"(r.status='통과' OR {HUMAN} OR {CASE_COMPLETED})"
 EVENT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS supervisor_reviews(
     id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, decision TEXT NOT NULL,

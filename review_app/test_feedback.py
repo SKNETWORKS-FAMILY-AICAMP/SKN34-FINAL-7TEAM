@@ -116,10 +116,26 @@ class FeedbackTest(unittest.TestCase):
             self.assertEqual(actor.call_count,1)
         self.assertEqual(result,repeat)
         self.assertEqual(result["reevaluation"]["status"],"실패")
-        pending = review.dashboard("내 검토 대기")["runs"]
-        self.assertEqual([run["id"] for run in pending],[result["reevaluation"]["id"]])
-        self.assertEqual(pending[0]["parent"],str(self.rid))
+        self.assertEqual(review.dashboard("내 검토 대기")["runs"], [])
+        history = {run["id"]:run for run in review.dashboard("평가 기록")["runs"]}
+        retry = history[result["reevaluation"]["id"]]
+        self.assertEqual(retry["parent"],str(self.rid))
+        self.assertEqual(retry["status"], "실패")
+        self.assertTrue(retry["case_completed"])
+        self.assertTrue(history[str(self.rid)]["human_reviewed"])
         self.assertEqual(read_approved()[0]["guidance"],feedback)
+
+    def test_final_review_moves_sibling_attempts_but_not_independent_orders(self):
+        sibling, reviewed, separate = [str(uuid4()) for _ in range(3)]
+        with closing(review.db()) as con, con:
+            con.executemany(
+                "INSERT INTO kiosk_runs(id,kind,text,status,detail,parent) VALUES (?,'customer',?,'실패','{}',?)",
+                [(sibling,self.text,str(self.rid)),(reviewed,self.text,str(self.rid)),(separate,self.text,None)],
+            )
+        review.close_pending(reviewed, "평가 완료", "검토 완료")
+        self.assertEqual([row["id"] for row in review.dashboard("내 검토 대기")["runs"]], [separate])
+        actual = {row["id"] for row in review.dashboard("평가 기록")["runs"]}
+        self.assertEqual(actual,{sibling,reviewed,str(self.rid)})
 
     def test_written_drink_feedback_changes_a_new_order_reply(self):
         text = "애가 마실 건데요, 카페인 없는 건 뭐 있어요?"
