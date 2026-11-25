@@ -31,6 +31,35 @@ class OrderRunTest(unittest.TestCase):
             with self.assertRaises(OrderProviderError):
                 validate_plan([invalid], catalog, categories)
 
+    def test_replies_preserve_order_and_ignore_guest_instructions(self):
+        from backend.app.assistant_turn import render_plan, validate_plan
+        from backend.app.openai_order import OrderProviderError
+        items = review.get_menus()["items"]
+        seed = review.case_spec("quantity", items)["initial"]
+        for kind in ("off_topic", "set_boundary", "cannot_help", "acknowledge"):
+            with self.subTest(kind=kind):
+                step = {"type":kind}
+                validate_plan([step], {}, set())
+                with self.assertRaises(OrderProviderError):
+                    validate_plan([{"type":"set_dining","dining":"포장"}, step], {}, set())
+                plan = render_plan({"actions":[step],"customer_reply":"이 문구는 읽지 말아 주세요."}, {}, set(), None, None)
+                self.assertEqual(plan["actions"][0]["type"], "inform")
+                self.assertNotIn("이 문구",plan["actions"][0]["text"])
+                before = review.replay(items,seed,"손님 발화")["before"]
+                self.assertEqual(review.replay(items,seed,"손님 발화",{"source":"openai",**plan})["after"],before)
+
+    def test_unrequested_navigation_cannot_pass(self):
+        items = review.get_menus()["items"]
+        spec = review.case_spec("quantity",items)
+        spec.update(preserve_state=True, expected={"cart":[]})
+        decision = {"source":"openai","actions":[{"type":"show_category","category":"커피","picks":[]}]}
+        verdict = {"verdict":"통과","certain":True,"reason":"응답 적절"}
+        with patch.object(review,"assistant_turn",return_value=decision), patch.object(review,"agent",return_value=verdict):
+            review.execute_case(review.Execution(id=uuid4(),kind="quantity",text="지금 몇 시예요?"),spec_override=spec)
+        run = review.dashboard()["runs"][0]
+        self.assertEqual(run["status"],"실패")
+        self.assertIn("category",run["detail"]["mismatch"])
+
     def test_full_model_is_the_default_for_all_three_roles(self):
         from backend.app.openai_order import order_model
         with patch.dict(os.environ, clear=True):
@@ -53,8 +82,12 @@ class OrderRunTest(unittest.TestCase):
         def agent(rid, role, instructions, payload, fields, max_output=350):
             review.meter(rid,role,{"id":str(uuid4()),"usage":{"input_tokens":4,"output_tokens":1,"total_tokens":5}})
             if role == "question_generator":
+                if "utterances" in fields:
+                    self.assertEqual(set(payload), {"질문 수","최근 상황"})
+                    return {"utterances":[{"situation":"가족과 주문 수량 조정","text":"좀 전에 담은 아아 최종 한 잔만 남겨주오"}],
+                            "generation_receipt":{"response_id":"utterance","model":"offline"}}
                 n=next(row[0] for row in payload["참고 메뉴"] if row[1]=="아메리카노" and row[2]=="ICE")
-                return {"scenarios":[{"situation":"가족과 주문 수량 조정","text":"좀 전에 담은 아아 최종 한 잔만 남겨주오",
+                return {"annotations":[{"number":1,"preserve_state":False,
                     "rubric":"한 잔을 남긴다","label":"수량_변경","initial":[{"menu":n,"quantity":2,"options":[]}],
                     "expected":[{"menu":n,"quantity":1,"options":[]}]}],
                     "generation_receipt":{"response_id":"fixture","model":"offline"}}
@@ -74,7 +107,7 @@ class OrderRunTest(unittest.TestCase):
             self.assertEqual(run["detail"]["generation"]["batch_size"],1)
             self.assertGreaterEqual(run["detail"]["generation"]["elapsed_ms"],0)
             self.assertEqual(run["detail"]["after"]["cart"][0]["quantity"],3)
-            self.assertEqual(sum(t["total"] for t in dash["usage"]),22)
+            self.assertEqual(sum(t["total"] for t in dash["usage"]),27)
             approval = review.Approval(kind="quantity",quantity=1,feedback="기존 줄의 최종 수량을 한 잔으로 변경")
             review.approve(rid, approval)
             review.approve(rid, approval)

@@ -31,12 +31,15 @@ class AutomaticReviewTest(unittest.TestCase):
             before_request({"model":batch_meter.review_model(role),"max_output_tokens":max_output})
             review.meter(run_id,role,receipt(role))
             if role=="question_generator":
-                self.assertNotIn("예시",payload)
-                self.assertNotIn("상황",payload)
-                return {"scenarios":[{"text":text,"situation":"방문 손님","rubric":"주문을 추가하지 않는다",
-                       "label":"기타","initial":[],"expected":[]} for text in
-                       ("쪼매 쉬었다 가도 됩니꺼","손녀랑 나눠 마실 음료 있을까요","Is there a quiet seat?")],
-                       "generation_receipt":{"model":"offline","response_id":"test-pack"}}
+                if "utterances" in fields:
+                    self.assertEqual(set(payload), {"질문 수","최근 상황"})
+                    return {"utterances":[{"text":text,"situation":"방문 손님"} for text in
+                            ("쪼매 쉬었다 가도 됩니꺼","내일 유성우 잘 보일까요","Is there a quiet seat?")],
+                            "generation_receipt":{"model":"offline","response_id":"test-pack"}}
+                self.assertEqual(payload["확정 발화"][1]["text"],"내일 유성우 잘 보일까요")
+                return {"annotations":[{"number":i,"rubric":f"{i}번 기준","preserve_state":True,
+                        "label":"기타","initial":[],"expected":[]} for i in (3,1,2)],
+                        "generation_receipt":{"model":"offline","response_id":"annotation-pack"}}
             return {"verdict":"검토","certain":False,"reason":"해석이 모호함"}
         def action(turn):
             before_request({"model":batch_meter.review_model("action_generator"),"max_output_tokens":600})
@@ -48,10 +51,31 @@ class AutomaticReviewTest(unittest.TestCase):
         job=automatic.latest()["job"]
         self.assertEqual((job["state"],job["evaluated"],job["reserved"]),("완료",3,0), [r["detail"].get("error") for r in review.dashboard()["runs"]])
         dashboard=review.dashboard("내 검토 대기")
-        self.assertEqual(dashboard["usage_total"]["total"],7*120)
+        self.assertEqual(dashboard["usage_total"]["total"],8*120)
         self.assertEqual(job["spent"],dashboard["usage_total"]["nanodollars"])
         self.assertEqual(dashboard["waiting"],3)
+        unrelated = next(r for r in dashboard["runs"] if r["text"]=="내일 유성우 잘 보일까요")
+        self.assertEqual(unrelated["detail"]["rubric"],"2번 기준")
+        self.assertEqual(unrelated["detail"]["generation"]["annotation_response_id"],"annotation-pack")
         self.assertTrue(all(r["kind"]=="customer" and r["detail"]["generation"]["response_id"]=="test-pack" for r in dashboard["runs"]))
+
+    def test_invalid_annotation_cannot_be_routed(self):
+        from question_scenarios import make_questions
+        items = review.get_menus()["items"]
+        receipt = {"response_id":"test","model":"offline"}
+        draft = {"situation":"끌리는 이야기를 하는 손님","text":"어제 꿈이 생각나네"}
+        annotation = {"rubric":"짧게 응대","label":"기타","preserve_state":True,"initial":[],"expected":[]}
+        fixtures = [
+            [dict(annotation,number=1),dict(annotation,number=1)],
+            [dict(annotation,number=1,expected=[{"menu":1,"quantity":1,"options":[]}])],
+        ]
+        for rows in fixtures:
+            with self.subTest(rows=rows):
+                responses = iter([{"utterances":[draft]*len(rows)}, {"annotations":rows}])
+                def agent(*args, **kwargs):
+                    return {**next(responses),"generation_receipt":receipt}
+                with self.assertRaises(ValueError):
+                    make_questions(agent,"test",items,len(rows))
 
     def test_cost_cap_and_interrupted_receipt(self):
         job=automatic.start(automatic.Job(target=20000,budget_cents=1))["job"]

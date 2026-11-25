@@ -125,11 +125,15 @@ def render_plan(plan, by_id, categories, repository, action):
         reply = plan["customer_reply"] or "카운터 직원에게 요청해 주세요."
     elif kind == "off_topic":
         reply = "저는 카페 주문과 매장 이용을 도와드리는 직원이에요. 그 질문에는 답해 드리기 어려워요."
+    elif kind == "acknowledge":
+        reply = "네, 편하게 계세요. 주문하실 때 말씀해 주세요."
+    elif kind == "set_boundary":
+        reply = "욕설은 삼가 주세요. 주문이나 매장 이용에 도움이 필요하시면 말씀해 주세요."
     elif kind == "cannot_help":
         reply = "어떤 도움이 필요하신지 조금 더 말씀해 주시겠어요?"
     elif kind in {"add_items", "set_cart_quantity", "set_dining"}:
         reply = plan["customer_reply"]
-    if kind in {"store_info", "menu_details", "staff_request", "off_topic", "cannot_help"}:
+    if kind in {"store_info", "menu_details", "staff_request", "off_topic", "cannot_help", "set_boundary", "acknowledge"}:
         actions[-1] = {"type": "inform", "text": reply}
         reply = None
     return {"actions": actions, "customer_reply": reply}
@@ -173,13 +177,13 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
 
 
 def validate_plan(actions, catalog, categories, cart=()):
-    information = {"store_info", "menu_details", "answer_information", "staff_request", "off_topic", "cannot_help"}
+    information = {"store_info", "menu_details", "answer_information", "staff_request", "off_topic", "cannot_help", "set_boundary", "acknowledge"}
     terminal = information | {"ask", "open_checkout", "request_cancel", "show_category"}
     line_ids = {line.get("line_id") for line in cart}
     for index, action in enumerate(actions):
         kind = action["type"]
         if (kind in terminal and index != len(actions) - 1
-                or kind in {"cannot_help", "off_topic"} and len(actions) != 1):
+                or kind in {"cannot_help", "off_topic", "set_boundary", "acknowledge"} and len(actions) != 1):
             raise OrderProviderError("invalid_sequence")
         if kind == "show_category" and action["category"] not in categories:
             raise OrderProviderError("invalid_category")

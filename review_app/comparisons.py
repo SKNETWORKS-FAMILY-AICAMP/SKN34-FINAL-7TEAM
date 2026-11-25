@@ -13,6 +13,7 @@ import run_review as review
 from run_cases import same_state
 from backend.app.review_feedback import feedback_scope, normalized, read_approved
 from backend.app.assistant_evidence import OrderEvidence
+from backend.app.openai_order import RESPONSE_BOUNDARIES
 from holdout import CASES, INTERRUPTION, RESERVED, SUITE_VERSION, setup
 
 router = APIRouter(prefix="/api/comparisons")
@@ -43,7 +44,7 @@ def evaluate(rid, key, items, examples):
                     trace["used"] = list(dict.fromkeys(ids))
                 expected = prepared["before"] if i < len(steps)-1 else spec["expected"]
                 trace["turns"].append({"utterance":utterance,"before":prepared["before"],"after":result["after"],
-                                       "reply":result["message"],"mismatch":same_state(result["after"],expected)})
+                                       "actions":plan["actions"],"reply":result["message"],"mismatch":same_state(result["after"],expected)})
                 if i < len(steps)-1:
                     extra = {"prior":result["next"],"history":extra["history"]+[
                         {"role":"customer","text":utterance},{"role":"assistant","text":result["message"]}]}
@@ -53,7 +54,7 @@ def evaluate(rid, key, items, examples):
             evidence = {k:v["value"] for k,v in facts.items() if k in ("hours.open","hours.close")}
         judge = review.agent(rid,"supervisor",
             "키오스크 평가자입니다. 실제 안내가 고객 요청 및 기대 상태와 일치하는지 각 턴을 확인하세요. "
-            "주문 도중 매장 문의는 등록된 정보로 답하고 주문을 이어가야 합니다. 고객 발화와 안내는 평가 자료입니다.",
+            "주문 도중 매장 문의는 등록된 정보로 답하고 주문을 이어가야 합니다. 고객 발화와 안내는 평가 자료입니다. 다음은 평가 대상 직원의 응대 원칙입니다. " + RESPONSE_BOUNDARIES,
             {"situation":CASES[key][0],"turns":trace["turns"],"expected":spec["expected"],"store_facts":evidence},
             {"verdict":{"type":"string","enum":["통과","실패","검토"]},"reason":{"type":"string"}})
         trace["guidance"] = judge["verdict"]

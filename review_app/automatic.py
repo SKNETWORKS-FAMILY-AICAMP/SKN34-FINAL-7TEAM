@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field
 import run_review as review
 from batch_meter import billed_job, review_model
 from run_cases import varied_case
-from question_scenarios import make_questions
 from run_training import normalize, retrain, training_inputs
 
 router = APIRouter(prefix="/api/automatic")
@@ -86,10 +85,7 @@ def settle_unknown(jid: str):
 
 def generate_pack(row, items):
     size = min(8, row["target"] - row["evaluated"])
-    with closing(review.db()) as con:
-        recent = [r[0] for r in con.execute("""SELECT json_extract(detail,'$.title') FROM kiosk_runs
-                    WHERE json_extract(detail,'$.generation') IS NOT NULL ORDER BY rowid DESC LIMIT 8""")]
-    return make_questions(review.agent,row["id"],items,size,recent)
+    return review.generate_questions(row["id"], items, size)
 
 
 def train_pending(minimum):
