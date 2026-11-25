@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.error import URLError
 from urllib.request import Request, urlopen
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -223,7 +223,7 @@ def generate_questions(run_id, items, size):
     return make_questions(agent, run_id, items, size, recent)
 
 
-def execute_case(body, spec_override=None, bulk=False):
+def execute_case(body, spec_override=None, bulk=False, parent_answer=None):
     rid = str(body.id)
     if body.kind not in CASES and not (body.kind == OPEN_KIND and (spec_override or body.parent or body.generate)):
         raise HTTPException(422, "지원하지 않는 상황입니다.")
@@ -242,10 +242,10 @@ def execute_case(body, spec_override=None, bulk=False):
             body.kind = approval["kind"] if approval else parent["kind"]
             text = parent["text"]
             body.generate = False
-            revised_expected = json.loads(approval["example"])["expected"] if approval else json.loads(parent["detail"]).get("expected")
-            detail["feedback"] = approval["feedback"] if approval else ""
-            if approval:
-                answer = json.loads(approval["example"])
+            answer = parent_answer if parent_answer is not None else (json.loads(approval["example"]) if approval else None)
+            revised_expected = answer["expected"] if answer else prior.get("expected")
+            detail["feedback"] = parent_answer["guidance"] if parent_answer is not None else (approval["feedback"] if approval else "")
+            if answer:
                 if answer.get("authority") == "human":
                     detail["human_reference"] = {k: answer[k] for k in ("actions", "reply", "guidance", "intent")}
                     if spec_override is not None:
@@ -347,6 +347,17 @@ def execute_case(body, spec_override=None, bulk=False):
 
 
 @router.post("/{rid}/final")
+def submit_final_and_evaluate(rid: UUID, body: FinalAnswer):
+    saved_answer = submit_final(rid, body)
+    answer = saved_answer["example"]
+    retry_id = uuid5(rid, encode(answer))
+    result = execute_case(Execution(id=retry_id, kind=OPEN_KIND, parent=rid), parent_answer=answer)
+    if "status" not in result:
+        with closing(db()) as con:
+            result["status"] = con.execute("SELECT status FROM kiosk_runs WHERE id=?", (str(retry_id),)).fetchone()["status"]
+    return {**saved_answer, "reevaluation":result}
+
+
 def submit_final(rid: UUID, body: FinalAnswer):
     from run_training import normalize, training_inputs
 

@@ -111,7 +111,7 @@ function showDetail() {
     const base=drafts.has(r.id)?drafts.get(r.id).revision:r.revision;
     comment.oninput=()=>drafts.set(r.id,{text:comment.value,revision:base});
     label.append(comment);
-    const approve=node('button','정답으로 저장'); approve.className='button primary';
+    const approve=node('button','저장하고 재평가'); approve.className='button primary';
     const note=node('button','평가만 기록'); note.className='button review-note';
     form.append(label);
     if(canTrain)form.append(approve);
@@ -119,10 +119,14 @@ function showDetail() {
     form.onsubmit=e=>{e.preventDefault();task(async()=>{
       const recordOnly=e.submitter===note||!canTrain;
       const path=recordOnly?'/review-note':'/final';
+      if(!recordOnly)el('notice').textContent='정답을 저장하고 같은 발화를 재평가하고 있습니다…';
       const saved=await api('/api/runs/'+r.id+path,{feedback:comment.value,revision:base});
       drafts.delete(r.id);
       if(recordOnly)return '피드백을 평가 기록에 저장했습니다.';
-      return '정답을 평가 기록에 저장했습니다. '+(saved.model_id?'의도 모델 #'+saved.model_id+'에 반영했습니다.':'다음 유사 주문에서 참고합니다.');
+      const result=saved.reevaluation;
+      switchView(result.status==='통과'?'평가 기록':'평가 대기',false);
+      selected=result.id;
+      return '정답을 저장했습니다. 재평가 결과 · '+result.status;
     });};
     if(needsReview(r)){
       supervisor.append(form);

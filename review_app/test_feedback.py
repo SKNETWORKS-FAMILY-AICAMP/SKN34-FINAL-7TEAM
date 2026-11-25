@@ -99,6 +99,28 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual(history[0]["reviews"][0]["feedback"], feedback)
         self.assertEqual(review.dashboard("평가 대기")["runs"], [])
 
+    def test_final_save_replays_once_against_the_saved_answer(self):
+        feedback = "장바구니에 남길 최종 수량을 세 잔으로 변경하세요."
+        def plan(quantity):
+            action = {"type":"set_cart_quantity","line_id":self.prepared["turn"]["state"]["cart"][0]["line_id"],"quantity":quantity}
+            return {"actions":[action],"customer_reply":None}
+        def agent(run_id, role, instructions, payload, fields, **kwargs):
+            if run_id.startswith("final:"):
+                return {"plan":plan(3),"label":"수량_변경","clarification":""}
+            self.assertEqual(payload["감독 확정 정답"]["guidance"],feedback)
+            return {"verdict":"통과","certain":True,"reason":"검증"}
+        with patch.object(review,"agent",side_effect=agent) as judge, patch.object(planner,"decide_order",return_value=plan(1)) as actor:
+            result = review.submit_final_and_evaluate(self.rid,review.FinalAnswer(feedback=feedback))
+            repeat = review.submit_final_and_evaluate(self.rid,review.FinalAnswer(feedback=feedback))
+            self.assertEqual(judge.call_count,2)
+            self.assertEqual(actor.call_count,1)
+        self.assertEqual(result,repeat)
+        self.assertEqual(result["reevaluation"]["status"],"실패")
+        pending = review.dashboard("내 검토 대기")["runs"]
+        self.assertEqual([run["id"] for run in pending],[result["reevaluation"]["id"]])
+        self.assertEqual(pending[0]["parent"],str(self.rid))
+        self.assertEqual(read_approved()[0]["guidance"],feedback)
+
     def test_written_drink_feedback_changes_a_new_order_reply(self):
         text = "애가 마실 건데요, 카페인 없는 건 뭐 있어요?"
         before = review.replay(self.items, [], text)["before"]
