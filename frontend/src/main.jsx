@@ -284,10 +284,7 @@ function App() {
     if (say || automaticSession.current) voiceReply(message, true);
     else setVoiceMessage(message);
   };
-  const closeOption = () => {
-    setSelectedItem(null);
-    voiceReply('드시고 싶은 메뉴를 골라 주세요.', true);
-  };
+
   const chooseItem = (item) => {
     setHeard('');
     setSelectedItem(item);
@@ -385,15 +382,47 @@ function App() {
     putInCart(result.item, result.count);
   };
 
+  const currentKioskState = () => ({ screen, menuView, selectedItem, optionDraft, highlightedLine, cart, dining, checkout,
+    checkoutState, confirmHome, voiceDraft, pending: assistantPending, afterVoiceAdd });
+
+  const applyKioskDecision = (decision, state) => {
+    const { next, message } = prepareOrderDecision({ decision, state, items });
+    if (next.resetOrder) {
+      resetAndGoHome();
+      return;
+    }
+    setScreen(next.screen);
+    setMenuView(next.menuView);
+    setSelectedItem(next.selectedItem);
+    setOptionDraft(next.optionDraft);
+    setHighlightedLine(next.highlightedLine);
+    setCart(next.cart);
+    setDining(next.dining);
+    setCheckout(next.checkout);
+    setCheckoutState(next.checkoutState);
+    setConfirmHome(next.confirmHome);
+    setVoiceDraft(next.voiceDraft);
+    setAssistantPending(next.pending);
+    setAfterVoiceAdd(next.afterVoiceAdd);
+    if (next.cart !== state.cart || next.checkout) setChooseVoiceDining(false);
+    setVoicePhase('idle');
+    voiceReply(message, true);
+  };
+
+  const pressScreenControl = (control_id) => {
+    cancelAssistantRequest();
+    setHeard('');
+    applyKioskDecision({ actions: [{ type:'press_control', control_id }] }, currentKioskState());
+  };
+
   const handleAssistantTurn = async (input) => {
     const transcript = input.trim().slice(0, 500);
     if (!transcript || assistantRequest.current) return;
-    if (confirmHome || loadState !== 'ready') {
+    if (loadState !== 'ready') {
       orderByVoice(transcript);
       return;
     }
-    const state = { screen, menuView, selectedItem, optionDraft, highlightedLine, cart, dining, checkout,
-      checkoutState, confirmHome, voiceDraft, pending: assistantPending, afterVoiceAdd };
+    const state = currentKioskState();
     const turn = makeOrderTurn({ transcript, items, history: orderHistory.current, state });
     orderHistory.current = [...orderHistory.current, { role: 'customer', text: transcript }].slice(-8);
     setHeard(transcript);
@@ -409,27 +438,7 @@ function App() {
         orderByVoice(transcript);
         return;
       }
-      const { next, message } = prepareOrderDecision({ decision: result, state, items });
-      if (next.resetOrder) {
-        resetAndGoHome();
-        return;
-      }
-      setScreen(next.screen);
-      setMenuView(next.menuView);
-      setSelectedItem(next.selectedItem);
-      setOptionDraft(next.optionDraft);
-      setHighlightedLine(next.highlightedLine);
-      setCart(next.cart);
-      setDining(next.dining);
-      setCheckout(next.checkout);
-      setCheckoutState(next.checkoutState);
-      setConfirmHome(next.confirmHome);
-      setVoiceDraft(next.voiceDraft);
-      setAssistantPending(next.pending);
-      setAfterVoiceAdd(next.afterVoiceAdd);
-      if (next.cart !== state.cart || next.checkout) setChooseVoiceDining(false);
-      setVoicePhase('idle');
-      voiceReply(message, true);
+      applyKioskDecision(result, state);
     } catch {
       if (assistantRequest.current !== controller) return;
       setVoicePhase('idle');
@@ -636,17 +645,17 @@ function App() {
       </section></main>
       {cart.length > 0 && <section className="cart-bar" aria-label="주문 목록"><div className="cart-head"><div><span className="cart-icon"><Icon name="bag" size={21}/></span><strong>주문 목록</strong><span className="cart-count">{cart.reduce((sum, item) => sum + item.quantity, 0)}개</span></div><button className="clear-button" disabled={!cart.length} onClick={clearCart}>전체 비우기</button></div><div className="cart-content"><div className="cart-items">{cart.length === 0 ? <p className="cart-empty">선택한 메뉴가 여기에 보여요.</p> : cart.map((item) => <div className="cart-item" key={item.lineId || item.id}><div className="cart-item-copy"><strong>{item.name}</strong><span>{item.quantity}개 · {typeof item.price === 'number' ? `${item.price.toLocaleString('ko-KR')}원` : '가격 미확인'}</span></div><div className="cart-item-controls"><button className="qty-button" aria-label={`${item.name} 한 개 줄이기`} onClick={() => updateHomeQuantity(item.lineId || item.id, -1)}>−</button><span>{item.quantity}</span><button className="qty-button" aria-label={`${item.name} 한 개 추가`} onClick={() => updateHomeQuantity(item.lineId || item.id, 1)}>＋</button></div></div>)}</div><div className="cart-summary"><div className="cart-total"><span>주문 금액</span><strong>{cart.length && cart.every((item) => typeof item.price === 'number') ? `${cart.reduce((sum, item) => sum + item.price * item.quantity, 0).toLocaleString('ko-KR')}원` : '총액 미확인'}</strong></div><button className="checkout-button" disabled={!cart.length} onClick={openCheckout}>주문 확인 <Icon name="arrow" size={22}/></button></div></div></section>}
     </> : <MenuKiosk items={items} loadState={loadState} onRetry={() => setRetryKey((n) => n + 1)}
-      cart={cart} setCart={setCart} speak={speak} onHome={requestHome}
-      onCheckout={() => { setHeard(''); openCheckout(); }}
+      cart={cart} setCart={setCart} speak={speak} onHome={() => pressScreenControl('start_home')}
+      onCheckout={() => pressScreenControl('review_order')}
       largeText={largeText} setLargeText={setLargeText} slow={slow} setSlow={setSlow}
       speaking={speaking} stopSpeech={stopSpeech} guide={checkout || confirmHome ? null : guide}
       menuView={menuView} onCategory={showCategory} selectedItem={selectedItem} onSelectItem={chooseItem}
-      onCloseItem={closeOption} onAddItem={putInCart} highlightedLine={highlightedLine}
+      onCloseItem={() => pressScreenControl('cancel_options')} onAddItem={putInCart} highlightedLine={highlightedLine}
       onClear={clearCart} cancelRecognition={cancelRecognition} optionDraft={optionDraft} setOptionDraft={setOptionDraft}/>}
-    {confirmHome && <ResetOrderDialog onCancel={cancelHome} onConfirm={resetAndGoHome} guide={guide}/>}
+    {confirmHome && <ResetOrderDialog onCancel={() => pressScreenControl('keep_order')} onConfirm={() => pressScreenControl('reset_order')} guide={guide}/>}
     <div className="speech-status" role="status">{audioStatus}</div>
     {checkout && <CheckoutFlow cart={cart} dining={dining} checkoutState={checkoutState} setCheckoutState={setCheckoutState} onDiningChange={chooseCheckoutDining}
-      onClose={closeCheckout} onStepGuide={(message) => { setHeard(''); voiceReply(message, true); }} guide={guide}/>}
+      onClose={closeCheckout} onControl={pressScreenControl} onStepGuide={(message) => { setHeard(''); voiceReply(message, true); }} guide={guide}/>}
   </div>;
 }
 

@@ -176,7 +176,7 @@ class FeedbackTest(unittest.TestCase):
     def test_previous_screen_help_saves_guidance_without_changing_cart(self):
         self.assertIn("메뉴로 돌아가기", planner.previous_screen_reply({"phase":"review","cart":[]}))
         self.assertIn("취소", planner.previous_screen_reply({"phase":"options","cart":[]}))
-        answer = {"actions":[{"type":"previous_screen_help"}],"customer_reply":None}
+        answer = {"actions":[{"type":"explain_control","control_id":"start_home"}],"customer_reply":None}
         response = {"plan":answer,"label":"화면_조작","clarification":""}
         with patch.object(review,"agent",return_value=response), patch.object(planner,"decide_order",return_value=answer):
             saved = review.submit_final(self.rid,review.FinalAnswer(feedback="이전 화면으로 가는 버튼을 안내하세요."))

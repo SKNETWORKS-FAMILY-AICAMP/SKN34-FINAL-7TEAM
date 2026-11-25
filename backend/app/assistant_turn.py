@@ -18,11 +18,20 @@ class HistoryEntry(BaseModel):
     text: TurnText
 
 
+class ScreenControl(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=40)
+    description: str = Field(min_length=1, max_length=150)
+
+
 class OrderAssistantState(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     phase: Literal["home", "menu", "options", "review", "supplies", "payment", "confirm", "cancel_confirmation"]
     category: str = Field(min_length=1, max_length=80)
+    controls: list[ScreenControl] = Field(default_factory=list, max_length=24)
     dining: Literal["매장 이용", "포장"] | None
     cart: list[dict] = Field(max_length=250)
     options: dict | None
@@ -163,6 +172,12 @@ def render_plan(plan, by_id, categories, repository, action, evidence=None, stat
         reply = plan["customer_reply"] or "카운터 직원에게 요청해 주세요."
     elif kind == "off_topic":
         reply = "저는 카페 주문과 매장 이용을 도와드리는 직원이에요. 그 질문에는 답해 드리기 어려워요."
+    elif kind == "press_control":
+        control = next(control for control in state["controls"] if control["id"] == last["control_id"])
+        actions[-1]["control_label"] = control["label"]
+    elif kind == "explain_control":
+        control = next(control for control in state["controls"] if control["id"] == last["control_id"])
+        actions[-1] = {"type": "inform", "text": f'‘{control["label"]}’ 버튼이에요. {control["description"]}'}
     elif kind == "previous_screen_help":
         actions[-1] = {"type": "inform", "text": previous_screen_reply(state)}
     elif kind == "acknowledge":
@@ -206,7 +221,7 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
                 **({"caffeine_free_menus": evidence["caffeine_free_menus"]} if evidence.get("caffeine_free_requested") else {}),
             })
             actions = plan["actions"]
-            validate_plan(actions, by_id, categories, state["cart"])
+            validate_plan(actions, by_id, categories, state["cart"], state["controls"])
             rendered = render_plan(plan, by_id, categories, repository, action, evidence, state)
         except OrderProviderError:
             return {**result, "source": "unavailable", "actions": [
@@ -218,15 +233,18 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
     return {"version": turn.version, "mode": "rules", "evidence": evidence}
 
 
-def validate_plan(actions, catalog, categories, cart=()):
+def validate_plan(actions, catalog, categories, cart=(), controls=()):
     information = {"store_info", "menu_details", "answer_information", "recommend_information", "staff_request", "off_topic", "cannot_help", "set_boundary", "acknowledge", "previous_screen_help"}
     terminal = information | {"ask", "open_checkout", "request_cancel", "show_category"}
     line_ids = {line.get("line_id") for line in cart}
+    control_ids = {control["id"] for control in controls}
     for index, action in enumerate(actions):
         kind = action["type"]
         if (kind in terminal and index != len(actions) - 1
                 or kind in {"cannot_help", "off_topic", "set_boundary", "acknowledge", "previous_screen_help"} and len(actions) != 1):
             raise OrderProviderError("invalid_sequence")
+        if kind in {"press_control", "explain_control"} and (len(actions) != 1 or action["control_id"] not in control_ids):
+            raise OrderProviderError("unavailable_screen_control")
         if kind == "show_category" and action["category"] not in categories:
             raise OrderProviderError("invalid_category")
         if kind == "show_category":

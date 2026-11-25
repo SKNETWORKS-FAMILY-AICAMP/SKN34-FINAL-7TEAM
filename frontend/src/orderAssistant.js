@@ -35,8 +35,80 @@ export function checkoutGuide(step, dining) {
   }[step];
 }
 
+export const CONTROL_LABELS = {
+  start_home:'처음으로', review_order:'주문 확인하기', cancel_options:'취소',
+  return_to_menu:'메뉴로 돌아가기', checkout_back:'이전', continue_checkout:'다음',
+  skip_supplies:'필요 없어요', complete_supplies:'선택 완료', dine_in:'매장에서 먹기',
+  take_out:'포장해서 가져가기', pay_card:'카드 결제', pay_simple:'간편결제',
+  change_dining:'이용 방법 변경', keep_order:'계속 주문하기', reset_order:'지우고 처음으로',
+  add_selected:'주문 목록에 담기', close_checkout:'주문 확인 닫기',
+};
+
+export function previousCheckoutStep(step) {
+  return CHECKOUT_STEPS[CHECKOUT_STEPS.indexOf(step) - 1];
+}
+
+function currentPhase(state) {
+  if (state.confirmHome) return 'cancel_confirmation';
+  if (state.checkout) return state.checkoutState.step;
+  return state.selectedItem ? 'options' : state.screen;
+}
+
+function screenControls(state) {
+  const control = (id, description, action) => ({ id, label: CONTROL_LABELS[id], description, action });
+  const dining = [
+    control('dine_in', '매장에서 먹는 주문으로 선택해요.', { type:'choose_dining_control', value:'매장 이용' }),
+    control('take_out', '포장 주문으로 선택해요.', { type:'choose_dining_control', value:'포장' }),
+  ];
+  const phase = currentPhase(state);
+  if (phase === 'home') return dining;
+  if (phase === 'menu') return [
+    control('start_home', state.cart.length
+      ? '시작 화면으로 돌아가기 전에 담은 메뉴를 지울지 먼저 확인해요.'
+      : '시작 화면으로 돌아가요.', { type:'request_cancel' }),
+    ...(state.cart.length ? [control('review_order', '담은 메뉴와 금액을 확인해요.', { type:'open_checkout' })] : []),
+  ];
+  if (phase === 'options') return [
+    control('cancel_options', '옵션 창을 닫고 메뉴판으로 돌아가요. 담은 메뉴는 그대로예요.', { type:'close_options' }),
+    control('add_selected', '화면에서 선택한 옵션과 수량으로 주문 목록에 담아요.', { type:'add_items', items:[{
+      menu_id:state.selectedItem.id, quantity:state.optionDraft.quantity,
+      option_ids:Object.values(state.optionDraft.choices).filter(Boolean),
+    }] }),
+  ];
+  if (phase === 'cancel_confirmation') return [
+    control('keep_order', '담은 메뉴를 유지하고 메뉴판으로 돌아가요.', { type:'keep_order' }),
+    control('reset_order', '담은 메뉴를 모두 지우고 시작 화면으로 돌아가요.', { type:'reset_order' }),
+  ];
+  const close = control('close_checkout', '결제 단계를 닫고 메뉴판으로 돌아가요. 담은 메뉴는 그대로예요.', { type:'close_checkout' });
+  const back = control('checkout_back', '같은 주문에서 바로 이전 단계로 돌아가요.', { type:'previous_checkout' });
+  const advance = control('continue_checkout', '같은 주문에서 다음 단계로 이동해요.', { type:'advance_checkout' });
+  if (phase === 'review') return [
+    close,
+    control('return_to_menu', '담은 메뉴를 유지하고 메뉴판으로 돌아가요.', { type:'close_checkout' }),
+    ...(state.dining
+      ? [control('change_dining', '매장 이용과 포장 중에서 다시 고를 수 있어요.', { type:'change_dining_control' }), advance]
+      : dining),
+  ];
+  if (phase === 'supplies') return [close, back,
+    control('skip_supplies', '일회용품 없이 결제 방법 선택으로 이동해요.', { type:'skip_supplies' }),
+    control('complete_supplies', '선택한 일회용품으로 결제 방법 선택에 넘어가요.', { type:'advance_checkout' }),
+  ];
+  if (phase === 'payment') return [close, back,
+    control('pay_card', '결제 방법을 카드로 선택해요.', { type:'set_payment', value:'카드' }),
+    control('pay_simple', '결제 방법을 간편결제로 선택해요.', { type:'set_payment', value:'간편결제' }),
+    ...(canAdvanceCheckout({ ...state.checkoutState, cart:state.cart, dining:state.dining }) ? [advance] : []),
+  ];
+  return [close, back];
+}
+
+function resetOrderState(state) {
+  Object.assign(state, { resetOrder:true, screen:'home', menuView:{ category:'전체' }, cart:[],
+    dining:null, selectedItem:null, optionDraft:EMPTY_OPTIONS, checkout:false, checkoutState:EMPTY_CHECKOUT,
+    confirmHome:false, pending:null, voiceDraft:null, afterVoiceAdd:false, highlightedLine:null });
+}
+
 export function makeOrderTurn({ transcript, items, history, state }) {
-  const { cart, checkout, checkoutState, dining, menuView, optionDraft, pending, screen, selectedItem, voiceDraft } = state;
+  const { cart, checkout, checkoutState, dining, menuView, optionDraft, pending, selectedItem, voiceDraft } = state;
   const relevantIds = new Set(cart.map((item) => item.id));
   if (selectedItem) relevantIds.add(selectedItem.id);
   for (const entry of pending?.items ?? []) entry.menu_ids.forEach((id) => relevantIds.add(id));
@@ -55,7 +127,8 @@ export function makeOrderTurn({ transcript, items, history, state }) {
   return {
     version: 1, transcript: transcript.trim(), history: history.slice(-8),
     state: {
-      phase: state.confirmHome ? 'cancel_confirmation' : checkout ? checkoutState.step : selectedItem ? 'options' : screen,
+            phase: currentPhase(state),
+      controls: screenControls(state).map(({ id, label, description }) => ({ id, label, description })),
       category: menuView.category, dining,
       cart: cart.map((item) => ({
         line_id: item.lineId, menu_id: item.id, name: item.name, temperature: item.temperature ?? null,
@@ -104,10 +177,18 @@ export function prepareOrderDecision({ decision, state, items }) {
   const next = { ...state };
   const receipts = [];
   let message = '';
-  for (const [position, action] of decision.actions.entries()) {
+  for (const [position, requested] of decision.actions.entries()) {
+    let action = requested;
+    if (action?.type === 'press_control') {
+      assertOrder(decision.actions.length === 1);
+      const control = screenControls(next).find(({ id }) => id === action.control_id);
+      assertOrder(control);
+      action = control.action;
+    }
     assertOrder(action && typeof action === 'object');
     message = '';
     const duringOrder = !next.confirmHome && !next.checkout;
+    const fromControl = requested.type === 'press_control';
     switch (action.type) {
       case 'inform':
         if (action.clear_info === true && next.pending?.purpose === 'info') next.pending = null;
@@ -185,9 +266,52 @@ export function prepareOrderDecision({ decision, state, items }) {
         break;
       case 'request_cancel':
         assertOrder(!next.confirmHome && position === decision.actions.length - 1);
-        if (next.cart.length === 0) next.resetOrder = true;
+        if (next.cart.length === 0) resetOrderState(next);
         else Object.assign(next, { checkout: false, selectedItem: null, confirmHome: true, pending: null });
         message = '담은 메뉴를 지우고 처음으로 갈까요?';
+        break;
+      case 'choose_dining_control':
+        assertOrder(fromControl);
+        next.dining = action.value;
+        next.screen = 'menu';
+        message = next.checkout ? '이용 방법을 골랐어요. 주문 내역을 확인하고 다음을 눌러 주세요.' : '드시고 싶은 메뉴를 골라 주세요.';
+        break;
+      case 'change_dining_control':
+        assertOrder(fromControl);
+        next.dining = null;
+        message = '매장에서 드실지, 포장하실지 골라 주세요.';
+        break;
+      case 'close_options':
+        assertOrder(fromControl);
+        Object.assign(next, { selectedItem:null, optionDraft:EMPTY_OPTIONS });
+        message = '메뉴판으로 돌아왔어요.';
+        break;
+      case 'close_checkout':
+        assertOrder(fromControl);
+        next.checkout = false;
+        message = '메뉴판으로 돌아왔어요. 더 담으실 메뉴를 골라 주세요.';
+        break;
+      case 'keep_order':
+        assertOrder(fromControl);
+        next.confirmHome = false;
+        message = '담은 메뉴를 유지했어요.';
+        break;
+      case 'reset_order':
+        assertOrder(fromControl);
+        resetOrderState(next);
+        message = '처음 화면으로 돌아왔어요.';
+        break;
+      case 'previous_checkout': {
+        assertOrder(fromControl);
+        const step = previousCheckoutStep(next.checkoutState.step);
+        next.checkoutState = { ...next.checkoutState, step };
+        message = checkoutGuide(step, next.dining);
+        break;
+      }
+      case 'skip_supplies':
+        assertOrder(fromControl);
+        next.checkoutState = { ...next.checkoutState, supplies:[], step:'payment' };
+        message = checkoutGuide('payment', next.dining);
         break;
       case 'set_supplies': {
         const ids = action.ids;

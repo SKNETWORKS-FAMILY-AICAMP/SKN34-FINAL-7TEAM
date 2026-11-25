@@ -78,12 +78,17 @@ class RecommendInformation(StrictModel):
     second_menu_id: str | None
 
 
+class ScreenControlAction(StrictModel):
+    type: Literal["press_control", "explain_control"]
+    control_id: str = Field(min_length=1, max_length=64)
+
+
 class Navigation(StrictModel):
     type: Literal["open_checkout", "request_cancel", "answer_information", "staff_request", "off_topic", "cannot_help", "set_boundary", "acknowledge", "previous_screen_help"]
 
 
 class OrderPlan(StrictModel):
-    actions: list[AddItems | SetDining | ShowCategory | Ask | Navigation | RecommendInformation | SetCartQuantity | StoreInfo | MenuDetails] = Field(min_length=1, max_length=6)
+    actions: list[AddItems | SetDining | ShowCategory | Ask | Navigation | ScreenControlAction | RecommendInformation | SetCartQuantity | StoreInfo | MenuDetails] = Field(min_length=1, max_length=6)
 
     customer_reply: str | None = Field(max_length=240)
 
@@ -131,7 +136,7 @@ ask의 text에 질문 하나, items에 가능한 메뉴 ID와 기존 수량, cho
 매장 위치·화장실 비밀번호·영업시간·뜨거운 물 안내는 질문한 주제만 store_info로 조회합니다. 카운터 직원이 해야 할 포크 제공 등은 staff_request입니다.
 staff_request의 customer_reply는 '포크는 카운터 직원에게 요청해 주세요'처럼 직접 문의할 곳만 안내하고 전달이나 호출을 약속하지 마세요.
 혼잣말·잡담·감사처럼 답이나 행동을 요구하지 않는 발화에는 acknowledge를 단독으로 사용하세요. 카페와 관계없는 명시적 요청에는 off_topic, 판단할 수 없는 주문에는 cannot_help, 주문 없이 욕설만 반복하면 set_boundary를 단독으로 사용하세요.
-손님이 이전 화면으로 가려면 무엇을 눌러야 하는지 물으면 previous_screen_help를 단독으로 사용하세요. 서버가 현재 화면에 실제로 있는 버튼을 안내합니다. 버튼 사용법을 묻는 경우 화면을 이동하거나 주문을 지우지 마세요.
+state.controls에는 현재 화면에서 사용할 수 있는 버튼 ID와 이름, 동작 설명이 있습니다. 손님이 어떤 버튼을 눌러야 하는지 또는 버튼이 무엇을 하는지 물으면 explain_control로 안내하세요. 손님이 누르거나 화면을 이동해 달라고 직접 요청하면 press_control로 실제 버튼을 선택하세요. control_id는 목록에서 고르고 둘 중 하나를 단독으로 반환하세요. 이미 열린 초기화 확인 화면에서 손님이 삭제를 명확히 확인한 때만 reset_order 버튼을 누르세요. 안내만 요청했거나 의도가 모호하면 버튼을 누르지 마세요. controls가 없는 이전 화면에서는 이전 단계 버튼 안내에 previous_screen_help를 사용해도 됩니다.
 담은 뒤 추가 주문이 없거나 결제를 요청하면 open_checkout으로 주문 확인 화면만 엽니다. 결제를 승인하지 마세요.
 정보 안내·추천·질문·결제 확인·취소는 각 턴의 마지막 행동입니다. 물품 요청·무관 질문만 받은 경우 주문을 수정하지 마세요.
 별도 안내가 필요 없는 경우 customer_reply는 null입니다. 메뉴 사실과 실행 완료를 지어내지 마세요.""" + "\n" + RESPONSE_BOUNDARIES

@@ -38,6 +38,35 @@ test('a follow-up preserves the first cup, quantity and takeaway before opening 
   assert.equal(review.pending, null);
 });
 
+test('only enabled buttons can be used, and previous returns to the preceding checkout step', () => {
+  const order = apply(initial, [
+    { type:'set_dining', value:'포장' },
+    { type:'add_items', items:[{ menu_id:'ice', quantity:1, option_ids:[] }] },
+    { type:'open_checkout' },
+  ]).next;
+  const { next: supplies } = apply(order, [{ type:'press_control', control_id:'continue_checkout' }]);
+  const { next: payment } = apply(supplies, [{ type:'press_control', control_id:'skip_supplies' }]);
+  const turn = makeOrderTurn({ transcript:'이전 버튼 눌러 주세요', items, history:[], state:payment });
+  assert.equal(turn.state.controls.find(control => control.id === 'checkout_back').label, '이전');
+  assert.ok(!turn.state.controls.some(control => control.id === 'continue_checkout'));
+  assert.throws(() => apply(payment,[{ type:'press_control', control_id:'continue_checkout' }]), /유효하지 않은/);
+  assert.throws(() => apply(payment,[{ type:'press_control', control_id:'reset_order' }]), /유효하지 않은/);
+  const { next } = apply(payment, [{ type:'press_control', control_id:'checkout_back' }]);
+  assert.equal(next.checkoutState.step, 'supplies');
+  assert.deepEqual(next.cart, payment.cart);
+  assert.equal(next.dining, payment.dining);
+});
+
+test('opening the start screen asks before removing an existing order', () => {
+  const order = apply(initial,[{ type:'add_items', items:[{ menu_id:'ice', quantity:1, option_ids:[] }] }]).next;
+  const { next: confirmation } = apply(order,[{ type:'press_control', control_id:'start_home' }]);
+  assert.ok(confirmation.confirmHome);
+  assert.deepEqual(confirmation.cart,order.cart);
+  const { next } = apply(confirmation,[{ type:'press_control', control_id:'keep_order' }]);
+  assert.equal(next.confirmHome,false);
+  assert.deepEqual(next.cart,order.cart);
+});
+
 test('invalid cart changes leave the original order intact', () => {
   assert.throws(() => apply(initial, [
     { type: 'set_dining', value: '포장' },

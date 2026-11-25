@@ -1,3 +1,4 @@
+import { CONTROL_LABELS } from './orderAssistant';
 import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import './styles/menu-kiosk.css';
 
@@ -81,7 +82,7 @@ function OptionDialog({ item, onClose, onAdd, guide, optionDraft, setOptionDraft
       <details className="mk-nutrition"><summary>용량 · 영양정보 · 알레르기 보기</summary><ul><li>{item.serving_size_raw || '용량 정보 미확인'}</li><li>{item.calories_raw || '열량 정보 미확인'}</li><li>{item.sugar_raw || '당류 정보 미확인'}</li><li>{caffeineText(item)}</li><li>{allergyText(item.allergen_raw)}</li></ul></details>
     </div>
     {guide}
-    <footer className="mk-dialog-actions"><div className="mk-selected-total"><span>선택한 메뉴 금액</span><strong aria-live="polite">{priceText(isPriceKnown(unitPrice) ? unitPrice * quantity : null)}</strong></div><div className="mk-dialog-buttons"><button type="button" className="mk-secondary" onClick={onClose}>취소</button><button type="button" className="mk-primary" onClick={() => onAdd(item, quantity, selectedOptions)}>주문 목록에 담기</button></div></footer>
+    <footer className="mk-dialog-actions"><div className="mk-selected-total"><span>선택한 메뉴 금액</span><strong aria-live="polite">{priceText(isPriceKnown(unitPrice) ? unitPrice * quantity : null)}</strong></div><div className="mk-dialog-buttons"><button type="button" className="mk-secondary" onClick={onClose}>{CONTROL_LABELS.cancel_options}</button><button type="button" className="mk-primary" onClick={() => onAdd(item, quantity, selectedOptions)}>주문 목록에 담기</button></div></footer>
   </section></div>;
 }
 
@@ -118,7 +119,7 @@ export default function MenuKiosk({
     setCart((current) => current.flatMap((entry) => { if (entry.lineId !== lineId) return [entry]; const quantity = entry.quantity + delta; return quantity > 0 ? [{ ...entry, quantity: Math.min(99, quantity) }] : []; }));
   };
   return <div className={`mk-page${largeText ? ' mk-large' : ''}`}>
-    <header className="mk-header"><div className="mk-header-row"><button onClick={onHome} className="mk-home">← 처음으로</button><div className="mk-brand"><span>☕</span><strong>CAIFE</strong><small>함께 고르는 카페</small></div><div className="mk-tools"><button aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>{largeText ? '기본 크기' : '가가 크게 보기'}</button><button aria-pressed={slow} onClick={() => setSlow(!slow)}>{slow ? '보통 속도' : '천천히 듣기'}</button></div></div>
+    <header className="mk-header"><div className="mk-header-row"><button onClick={onHome} className="mk-home">← {CONTROL_LABELS.start_home}</button><div className="mk-brand"><span>☕</span><strong>CAIFE</strong><small>함께 고르는 카페</small></div><div className="mk-tools"><button aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>{largeText ? '기본 크기' : '가가 크게 보기'}</button><button aria-pressed={slow} onClick={() => setSlow(!slow)}>{slow ? '보통 속도' : '천천히 듣기'}</button></div></div>
       <nav ref={tabs} className="mk-tabs" aria-label="메뉴 분류">{categories.map((item) => <button key={item} aria-pressed={category === item} className={category === item ? 'is-active' : ''} onClick={() => onCategory(item)}>{item}</button>)}</nav></header>
     <main className="mk-menu" ref={menuScroll}><div className="mk-menu-title"><div><h1>{category === '전체' ? '어떤 메뉴를 드실까요?' : category}</h1></div><button className="mk-listen" disabled={loadState !== 'ready'} onClick={() => speak?.(visible.length ? `현재 페이지 메뉴입니다. ${visible.map((i) => i.name).join(', ')}.` : '표시할 메뉴가 없습니다.')}>🔊 메뉴 듣기</button>{speaking && <button className="mk-listen" onClick={stopSpeech}>음성 멈추기</button>}</div>
       <div className="mk-search"><label htmlFor="mk-query">메뉴 검색</label><input type="search" id="mk-query" value={search} placeholder="메뉴 이름이나 재료를 입력하세요" onChange={(event) => { setSearch(event.target.value); setPage(1); }}/></div>
@@ -141,7 +142,7 @@ export default function MenuKiosk({
             <span>{priceText(isPriceKnown(item.price) ? item.price * item.quantity : null)}</span>
           </div>;
         })}</div>
-        <div className="mk-cart-checkout"><span>총액</span><strong>{cart.length ? total : '0원'}</strong><button className="mk-primary" disabled={!cart.length} onClick={onCheckout}>주문 확인하기 →</button></div>
+        <div className="mk-cart-checkout"><span>총액</span><strong>{cart.length ? total : '0원'}</strong><button className="mk-primary" disabled={!cart.length} onClick={onCheckout}>{CONTROL_LABELS.review_order} →</button></div>
       </div>
     </section>
     {selectedItem && <OptionDialog key={selectedItem.id} item={selectedItem} onClose={onCloseItem} onAdd={onAddItem} guide={guide}

@@ -1,5 +1,5 @@
 import React, { useEffect, useEffectEvent, useRef } from 'react';
-import { canAdvanceCheckout, checkoutGuide, SUPPLIES } from './orderAssistant';
+import { canAdvanceCheckout, CONTROL_LABELS, SUPPLIES } from './orderAssistant';
 import './styles/checkout.css';
 
 const PRICE = (value) => Number.isFinite(value) ? `${value.toLocaleString('ko-KR')}원` : '가격 미확인';
@@ -24,7 +24,7 @@ function OrderRows({ cart }) {
   })}</div>;
 }
 
-export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, onStepGuide, guide, checkoutState, setCheckoutState }) {
+export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, onControl, onStepGuide, guide, checkoutState, setCheckoutState }) {
   const { step, supplies, payment } = checkoutState;
   const dialogRef = useRef(null);
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -32,10 +32,7 @@ export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, on
   const total = allPriced ? PRICE(cart.reduce((sum, item) => sum + item.price * item.quantity, 0)) : '총액 미확인';
   const content = useRef(null);
   const close = useEffectEvent(onClose);
-  const go = (next, update = {}) => {
-    setCheckoutState((previous) => ({ ...previous, ...update, step: next }));
-    onStepGuide(checkoutGuide(next, dining));
-  };
+
   const choosePayment = (method) => {
     setCheckoutState((previous) => ({ ...previous, payment: method }));
     onStepGuide(method + '를 골랐어요. 결제 예정 금액을 보고 다음을 눌러 주세요.');
@@ -69,7 +66,7 @@ export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, on
 
   return <div className="ck-overlay">
     <section className="ck-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="ck-title" tabIndex="-1">
-      <header className="ck-header"><div><span className="ck-eyebrow">CAIFE 주문</span><h2 id="ck-title">{LABELS[step]}</h2></div><button type="button" className="ck-close" aria-label="주문 확인 닫기" onClick={onClose}>×</button></header>
+      <header className="ck-header"><div><span className="ck-eyebrow">CAIFE 주문</span><h2 id="ck-title">{LABELS[step]}</h2></div><button type="button" className="ck-close" aria-label={CONTROL_LABELS.close_checkout} onClick={() => onControl('close_checkout')}>×</button></header>
       <ol className="ck-progress" aria-label="주문 진행 단계">{STEPS.map(([key, label], index) => <li key={key} className={step === key ? 'current' : ''} aria-current={step === key ? 'step' : undefined}><span>{index + 1}</span>{label}</li>)}</ol>
       <div className="ck-content" ref={content}>
         {step === 'review' && <>
@@ -100,24 +97,24 @@ export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, on
       <footer className="ck-footer">
         {guide}
         {step === 'review' && <div className="ck-actions">
-          <button className="ck-secondary" onClick={onClose}>메뉴로 돌아가기</button>
+          <button className="ck-secondary" onClick={() => onControl('return_to_menu')}>{CONTROL_LABELS.return_to_menu}</button>
           {dining && <>
             <button className="ck-secondary" onClick={() => onDiningChange(null)}>이용 방법 변경</button>
-            <button className="ck-primary" onClick={() => go('supplies')}>다음</button>
+            <button className="ck-primary" onClick={() => onControl('continue_checkout')}>{CONTROL_LABELS.continue_checkout}</button>
           </>}
         </div>}
         {step === 'supplies' && <div className="ck-actions">
-          <button className="ck-secondary" onClick={() => go('review')}>이전</button>
-          <button className="ck-secondary" onClick={() => go('payment', { supplies: [] })}>필요 없어요</button>
-          <button className="ck-primary" onClick={() => go('payment')}>선택 완료</button>
+          <button className="ck-secondary" onClick={() => onControl('checkout_back')}>{CONTROL_LABELS.checkout_back}</button>
+          <button className="ck-secondary" onClick={() => onControl('skip_supplies')}>{CONTROL_LABELS.skip_supplies}</button>
+          <button className="ck-primary" onClick={() => onControl('complete_supplies')}>{CONTROL_LABELS.complete_supplies}</button>
         </div>}
         {step === 'payment' && <div className="ck-actions">
-          <button className="ck-secondary" onClick={() => go('supplies')}>이전</button>
-          <button className="ck-primary" disabled={!canAdvanceCheckout({ ...checkoutState, cart, dining })} onClick={() => go('confirm')}>다음</button>
+          <button className="ck-secondary" onClick={() => onControl('checkout_back')}>{CONTROL_LABELS.checkout_back}</button>
+          <button className="ck-primary" disabled={!canAdvanceCheckout({ ...checkoutState, cart, dining })} onClick={() => onControl('continue_checkout')}>{CONTROL_LABELS.continue_checkout}</button>
         </div>}
         {step === 'confirm' && <>
           <div className="ck-actions">
-            <button className="ck-secondary" onClick={() => go('payment')}>이전</button>
+            <button className="ck-secondary" onClick={() => onControl('checkout_back')}>{CONTROL_LABELS.checkout_back}</button>
             <button className="ck-primary" disabled aria-describedby="ck-payment-status">결제하기</button>
           </div>
           <p className="ck-payment-status" id="ck-payment-status">결제 서비스 연결 준비 중</p>

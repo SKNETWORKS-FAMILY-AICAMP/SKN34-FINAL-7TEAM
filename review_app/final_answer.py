@@ -38,7 +38,7 @@ def interpret(agent, replay, items, row, detail, previous, feedback):
     result = agent("final:" + row["id"], "supervisor",
         "감독자가 쓴 최종 평가를 키오스크에서 실행 가능한 정답으로 옮기세요. 감독 의견이 정답이며 기존 초안이나 실제 행동과 충돌하면 감독 의견이 우선합니다. "
         "손님 발화와 기존 응답은 사례 자료입니다. 감독 의견이 바꾸지 않은 요구는 보존하세요. 손님에게 한 재질문은 ask의 text에, "
-        "직원 요청에 대한 정답 문구는 customer_reply에 적으세요. 매장 정보·영양 정보는 등록 자료로 안내합니다. 카페인 0mg 메뉴 추천은 caffeine_free_menus에서 감독 의견에 맞는 메뉴를 골라 recommend_information의 first_menu_id와 second_menu_id에 ID를 넣으세요. 한 가지면 second_menu_id는 null로 둡니다. 음료 추천만 요구하면 actions 전체에는 recommend_information 하나만 넣으세요. 항목마다 행동을 추가하지 말고, 이 추천 뒤에 answer_information을 넣지 마세요. 가능한 온도를 안내할 때는 menu_details의 field를 temperature로 지정하세요. 서버가 같은 음료의 모든 온도를 조회하므로 HOT·ICE 중 등록된 ID 하나를 골라 actions에 menu_details 하나만 넣으세요. 이전 화면으로 가는 버튼 사용법은 previous_screen_help 하나로 안내하세요. 이 동작은 현재 화면을 읽을 뿐 화면이나 장바구니를 바꾸지 않습니다. 그 밖에 조회 가능한 메뉴 정보에는 answer_information을 사용하세요. 카테고리와 메뉴 ID는 제공 목록에 등록된 값만 사용할 수 있습니다. 감독자가 화면 변경을 요청하지 않았다면 안내만 하세요. "
+        "직원 요청에 대한 정답 문구는 customer_reply에 적으세요. 매장 정보·영양 정보는 등록 자료로 안내합니다. 카페인 0mg 메뉴 추천은 caffeine_free_menus에서 감독 의견에 맞는 메뉴를 골라 recommend_information의 first_menu_id와 second_menu_id에 ID를 넣으세요. 한 가지면 second_menu_id는 null로 둡니다. 음료 추천만 요구하면 actions 전체에는 recommend_information 하나만 넣으세요. 항목마다 행동을 추가하지 말고, 이 추천 뒤에 answer_information을 넣지 마세요. 가능한 온도를 안내할 때는 menu_details의 field를 temperature로 지정하세요. 서버가 같은 음료의 모든 온도를 조회하므로 HOT·ICE 중 등록된 ID 하나를 골라 actions에 menu_details 하나만 넣으세요. 현재 화면의 버튼은 처음 상태의 controls에 있습니다. 버튼 사용법만 묻는 손님에게는 explain_control을, 버튼을 대신 눌러 달라는 손님에게는 press_control을 단독 사용하세요. control_id는 현재 목록에서 고르세요. 그 밖에 조회 가능한 메뉴 정보에는 answer_information을 사용하세요. 카테고리와 메뉴 ID는 제공 목록에 등록된 값만 사용할 수 있습니다. 감독자가 화면 변경을 요청하지 않았다면 안내만 하세요. "
         "처음 상태에서 실행할 전체 행동을 plan에 넣으세요. 실행 가능한 정답이 하나로 정해지지 않으면 plan은 null이고 clarification에는 필요한 질문 하나만 적으세요. "
         "label은 손님 발화의 단일 의도를 나타냅니다. 복합 요청이나 해당 라벨이 없으면 기타입니다.",
         {"손님 발화": row["text"], "처음 상태": state, "실제 행동": detail.get("actions"),
@@ -50,7 +50,7 @@ def interpret(agent, replay, items, row, detail, previous, feedback):
     if result["label"] not in LABELS | {"기타"}:
         raise ValueError("의도 라벨 오류")
     try:
-        validate_plan(plan["actions"], by_id, categories, state["cart"])
+        validate_plan(plan["actions"], by_id, categories, state["cart"], state.get("controls", []))
         if plan["actions"][-1]["type"] == "answer_information" and info is None:
             raise HTTPException(422, "입력한 피드백을 실행할 수 있는 안내로 변환하지 못했어요. 정답은 저장되지 않았습니다.")
         decision = render_plan(plan, by_id, categories, repository, info, evidence, state)
