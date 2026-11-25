@@ -10,10 +10,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
 DEFAULT_MODEL = "gpt-5.4"
+DEFAULT_ORDER_MODEL = "gpt-6.2-sol"
 
 
 def order_model():
-    return os.environ.get("CAIFE_OPENAI_ORDER_MODEL") or DEFAULT_MODEL
+    return os.environ.get("CAIFE_OPENAI_ORDER_MODEL") or DEFAULT_ORDER_MODEL
 
 
 class StrictModel(BaseModel):
@@ -56,7 +57,7 @@ class StoreInfo(StrictModel):
 class MenuDetails(StrictModel):
     type: Literal["menu_details"]
     menu_id: str
-    field: Literal["description", "price"]
+    field: Literal["description", "price", "temperature"]
 
 
 class PendingItem(StrictModel):
@@ -127,7 +128,7 @@ ask의 text에 질문 하나, items에 가능한 메뉴 ID와 기존 수량, cho
 대상이 모호하면 cart_line을 ask하고 후보를 말합니다. 전체 취소는 request_cancel입니다.
 “메뉴 뭐 있어요”에는 show_category 전체, “커피 뭐 있어요”에는 커피를 고릅니다. 선호 조건 없이 둘러보면 picks는 빈 배열이고 매장 대표 메뉴를 안내합니다.
 선호 조건이 있으면 해당 카테고리에서 그에 맞는 메뉴 ID를 picks에 최대 2개 선택합니다. sales 순위를 주장하지 마세요. 탐색만으로 주문하지 마세요.
-알레르기·영양·카페인 등 수치나 성분은 answer_information, 특정 메뉴 설명이나 가격은 menu_details를 씁니다. 카페인이 없는 음료를 물으면 caffeine_free_menus에서 발화의 조건과 승인된 피드백에 맞는 메뉴를 최대 두 개 골라 recommend_information에 ID를 넣으세요. 후보가 비어 있거나 적절한 후보를 확인할 수 없으면 필요한 부분을 묻거나 answer_information으로 안내하세요. recommend_information에는 first_menu_id와 second_menu_id를 넣고 한 개만 골랐으면 second_menu_id는 null로 둡니다. 추천만 요청하면 recommend_information 행동 하나로 응답하세요. 추천만 하는 동안 주문과 화면은 유지하세요. 알레르기 안전성을 보장하지 마세요.
+알레르기·영양·카페인 등 수치나 성분은 answer_information, 특정 메뉴 설명·가격·가능한 온도는 menu_details를 씁니다. 가능한 온도만 묻는 말에는 field를 temperature로 지정하세요. 같은 음료의 모든 등록 온도는 서버가 함께 조회하므로 온도별로 여러 행동을 내지 마세요. 온도 문의만 하면 actions에 menu_details 하나만 넣으세요. 카페인이 없는 음료를 물으면 caffeine_free_menus에서 발화의 조건과 승인된 피드백에 맞는 메뉴를 최대 두 개 골라 recommend_information에 ID를 넣으세요. 후보가 비어 있거나 적절한 후보를 확인할 수 없으면 필요한 부분을 묻거나 answer_information으로 안내하세요. recommend_information에는 first_menu_id와 second_menu_id를 넣고 한 개만 골랐으면 second_menu_id는 null로 둡니다. 추천만 요청하면 recommend_information 행동 하나로 응답하세요. 추천만 하는 동안 주문과 화면은 유지하세요. 알레르기 안전성을 보장하지 마세요.
 매장 위치·화장실 비밀번호·영업시간·뜨거운 물 안내는 질문한 주제만 store_info로 조회합니다. 카운터 직원이 해야 할 포크 제공 등은 staff_request입니다.
 staff_request의 customer_reply는 '포크는 카운터 직원에게 요청해 주세요'처럼 직접 문의할 곳만 안내하고 전달이나 호출을 약속하지 마세요.
 혼잣말·잡담·감사처럼 답이나 행동을 요구하지 않는 발화에는 acknowledge를 단독으로 사용하세요. 카페와 관계없는 명시적 요청에는 off_topic, 판단할 수 없는 주문에는 cannot_help, 주문 없이 욕설만 반복하면 set_boundary를 단독으로 사용하세요.
@@ -149,7 +150,10 @@ def decide_order(key, payload):
         "max_output_tokens": 600,
         "store": False,
     }
-    if body["model"].startswith("gpt-5.4"):
+    if body["model"].startswith("gpt-6."):
+        body["reasoning"] = {"effort": "medium"}
+        body["max_output_tokens"] = 3600
+    elif body["model"].startswith("gpt-5.4"):
         body["reasoning"] = {"effort": "low"}
         body["max_output_tokens"] = 1800
     else:

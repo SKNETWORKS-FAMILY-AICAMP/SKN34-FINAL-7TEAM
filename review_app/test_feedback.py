@@ -157,6 +157,27 @@ class FeedbackTest(unittest.TestCase):
         self.assertIn("블루베리요거트스무디", outcome["message"])
         self.assertEqual(outcome["after"], fresh["before"])
 
+    def test_temperature_feedback_uses_catalog_variants(self):
+        text = "유자차는 뜨거운 걸로는 없어요? 차가운 것만 되나 해서요."
+        before = review.replay(self.items,[],text)["before"]
+        detail = {"before":before,"initial":[],"expected":before}
+        with closing(review.db()) as con, con:
+            con.execute("UPDATE kiosk_runs SET kind='customer',text=?,detail=? WHERE id=?",
+                        (text, review.encode(detail), str(self.rid)))
+        reply = {"plan":{"actions":[{"type":"answer_information"}],"customer_reply":None},
+                 "label":"기타","clarification":""}
+        feedback = review.FinalAnswer(feedback="등록 메뉴의 따뜻한 버전과 차가운 버전을 안내하세요.")
+        from fastapi import HTTPException
+        with patch.object(review,"agent",return_value=reply), self.assertRaises(HTTPException):
+            review.submit_final(self.rid,feedback)
+        self.assertEqual(read_approved(),[])
+        item = next(item for item in self.items if item["name"]=="유자차" and item["temperature"]=="HOT")
+        reply["plan"]["actions"] = [{"type":"menu_details","field":"temperature","menu_id":item["id"]}]
+        with patch.object(review,"agent",return_value=reply):
+            saved = review.submit_final(self.rid,feedback)["example"]
+        self.assertIn("따뜻하게도, 차갑게도",saved["reply"])
+        self.assertEqual(saved["expected"],before)
+
     def test_zero_caffeine_reply_uses_registered_drinks(self):
         from backend.app.assistant_evidence import OrderEvidence, local_information_action
         def menu(name, caffeine, group="음료"):

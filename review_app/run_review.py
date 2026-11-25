@@ -381,6 +381,11 @@ def submit_final(rid: UUID, body: FinalAnswer):
         def already_saved(entry):
             if entry:
                 sample = json.loads(entry["example"])
+                # Old approvals could store the generic fallback as the confirmed answer.
+                if sample.get("reply") == "등록된 자료로 확인하기 어려워요. 직원에게 문의해 주세요." and any(
+                    action["type"] == "answer_information" for action in sample.get("actions", [])
+                ):
+                    return None
                 if entry["run_id"] == str(rid) and sample.get("authority") == "human" and sample["guidance"] == feedback:
                     return {"model_id": entry["model_id"], "example": sample}
 

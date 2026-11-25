@@ -13,6 +13,7 @@ RATES = {
     "gpt-4.1-mini": (400, 100, 1600),
     "gpt-5.4-mini": (750, 75, 4500),
     "gpt-5.4": (2500, 250, 15000),
+    "gpt-6.2-sol": (2000, 100, 10000),
 }
 _current_job = ContextVar("review_batch", default=None)
 

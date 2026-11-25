@@ -114,7 +114,18 @@ def render_plan(plan, by_id, categories, repository, action, evidence=None):
         reply = store_reply(last["topics"], repository.store)
     elif kind == "menu_details":
         item = by_id[last["menu_id"]]
-        if last["field"] == "price":
+        if last["field"] == "temperature":
+            temperatures = {row.get("temperature") for row in by_id.values()
+                            if row["name"] == item["name"] and row.get("group") == item.get("group")}
+            labels = [label for temperature, label in (("HOT", "따뜻한 음료"), ("ICE", "차가운 음료"))
+                      if temperature in temperatures]
+            if len(labels) == 2:
+                reply = f'{item["name"]}는 따뜻하게도, 차갑게도 주문할 수 있어요.'
+            elif labels:
+                reply = f'{item["name"]}는 {labels[0]}로 주문할 수 있어요.'
+            else:
+                reply = "선택 가능한 온도는 카운터 직원에게 확인해 주세요."
+        elif last["field"] == "price":
             price = item.get("price")
             reply = f'{item["name"]} 가격은 {price:,}원이에요.' if isinstance(price, int) else "가격은 카운터 직원에게 문의해 주세요."
         else:
