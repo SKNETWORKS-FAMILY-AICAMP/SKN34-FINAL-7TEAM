@@ -122,6 +122,26 @@ class OrderRunTest(unittest.TestCase):
             review.execute(review.Execution(id=uuid4(),parent=rid,kind="quantity"))
             self.assertEqual(review.dashboard()["runs"][0]["status"],"통과")
 
+    def test_passed_retry_moves_prior_attempts_to_history(self):
+        original, failed_retry, passed_retry = [str(uuid4()) for _ in range(3)]
+        with closing(review.db()) as con, con:
+            con.executemany(
+                "INSERT INTO kiosk_runs(id,kind,text,status,detail,parent) VALUES (?,'customer','손님 발화',?,'{}',?)",
+                [(original,"실패",None), (failed_retry,"실패",original)],
+            )
+        self.assertEqual(review.dashboard("내 검토 대기")["waiting"], 2)
+        with closing(review.db()) as con, con:
+            con.execute(
+                "INSERT INTO kiosk_runs(id,kind,text,status,detail,parent) VALUES (?,'customer','손님 발화','통과','{}',?)",
+                (passed_retry,failed_retry),
+            )
+        self.assertEqual(review.dashboard("내 검토 대기")["waiting"], 0)
+        history = {row["id"]:row for row in review.dashboard("평가 기록")["runs"]}
+        self.assertEqual(set(history), {original, failed_retry, passed_retry})
+        self.assertEqual(history[original]["status"], "실패")
+        self.assertTrue(history[original]["rerun_passed"])
+        self.assertFalse(history[original]["human_reviewed"])
+
     def test_automatic_routing_and_training(self):
         with patch.object(review,"assistant_turn",return_value={"source":"openai","actions":[
                 {"type":"set_cart_quantity","line_id":"unused","quantity":1}]}):

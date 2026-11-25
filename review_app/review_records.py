@@ -4,8 +4,15 @@ JOIN = """FROM kiosk_runs r LEFT JOIN run_approvals a ON a.run_id=r.id
 HUMAN = """(COALESCE(t.disposition, '') IN ('사용자 승인','학습 제외','평가 완료')
             OR (t.disposition IS NULL AND a.run_id IS NOT NULL)
             OR COALESCE(json_extract(a.example, '$.authority'), '')='human')"""
-PENDING = f"(r.status IN ('실패','검토','오류') AND NOT {HUMAN})"
-HISTORY = f"(r.status='통과' OR {HUMAN})"
+RERUN_PASSED = """(r.status IN ('실패','검토','오류') AND EXISTS (
+    WITH RECURSIVE retries(id,status) AS (
+        SELECT id,status FROM kiosk_runs WHERE parent=r.id
+        UNION ALL
+        SELECT child.id,child.status FROM kiosk_runs child JOIN retries ON child.parent=retries.id
+    )
+    SELECT 1 FROM retries WHERE status='통과'))"""
+PENDING = f"(r.status IN ('실패','검토','오류') AND NOT {HUMAN} AND NOT {RERUN_PASSED})"
+HISTORY = f"(r.status='통과' OR {HUMAN} OR {RERUN_PASSED})"
 EVENT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS supervisor_reviews(
     id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, decision TEXT NOT NULL,

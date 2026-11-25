@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from store import ROOT, connect
-from review_records import EVENT_SCHEMA, HISTORY, HUMAN, JOIN, PENDING, record_decision, review_events, stage_times
+from review_records import EVENT_SCHEMA, HISTORY, HUMAN, JOIN, PENDING, RERUN_PASSED, record_decision, review_events, stage_times
 from final_answer import FinalAnswer, interpret, revision
 from run_cases import CASES, case_spec
 from question_scenarios import OPEN_KIND, make_questions
@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS review_training_keys(question_key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS kiosk_runs(
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL,
  detail TEXT NOT NULL, parent TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_kiosk_runs_parent ON kiosk_runs(parent);
 CREATE TABLE IF NOT EXISTS review_gpt_usage(
  response_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, role TEXT NOT NULL,
  input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, total_tokens INTEGER NOT NULL,
@@ -179,7 +180,7 @@ def dashboard(view: str = "", page: int = 1, result: str = ""):
         last_page = max(1, (matched+49)//50)
         page = min(last_page,max(page,1))
         limit = " LIMIT 50 OFFSET ?" if view else ""
-        runs = [saved(r) for r in con.execute(f"""SELECT r.*,unixepoch(r.created) AS started_epoch,{HUMAN} AS human_reviewed,a.feedback,a.example AS approved_example,
+        runs = [saved(r) for r in con.execute(f"""SELECT r.*,unixepoch(r.created) AS started_epoch,{HUMAN} AS human_reviewed,{RERUN_PASSED} AS rerun_passed,a.feedback,a.example AS approved_example,
                 a.kind AS approved_kind,a.model_id,t.disposition,t.note AS triage_note """+JOIN+where+
                 " ORDER BY r.rowid DESC"+limit,args+([50*(page-1)] if view else []))]
         review_events(con, runs)

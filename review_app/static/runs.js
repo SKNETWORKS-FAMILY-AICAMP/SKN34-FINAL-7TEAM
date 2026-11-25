@@ -137,6 +137,7 @@ function showDetail() {
   const audit=node('details',''), dl=node('dl',''); audit.append(node('summary','실행 기록과 비용'),dl);root.append(audit);
   const receipts=data.usage.filter(x=>x.run_id===r.id);
   const finalReceipts=data.usage.filter(x=>x.run_id==='final:'+r.id);
+  if(r.rerun_passed)field(dl,'후속 평가','같은 발화 재실행 통과');
   if(r.disposition)field(dl,'처리 결과',r.disposition);
   if(Object.values(times).some(t=>t.basis==='receipts'))field(dl,'시간 산정','약으로 표시한 시간은 실행 시작 시각과 단계별 응답 수신 시각의 차이입니다. 기존 기록의 정밀도는 1초입니다.');
   field(dl,'질문·행동·평가 예상 비용',cost(receipts));
@@ -150,7 +151,7 @@ function showDetail() {
   if(r.triage_note && r.disposition!=='사용자 승인')field(dl,'처리 사유',r.triage_note);
   const retry=node('button','같은 발화로 다시 실행');retry.className='button';retry.onclick=()=>start(r.id);audit.append(retry);
 }
-function needsReview(r){return !r.human_reviewed && ['실패','검토','오류'].includes(r.status);}
+function needsReview(r){return !r.human_reviewed && !r.rerun_passed && ['실패','검토','오류'].includes(r.status);}
 function draw(){
   const counts=data.counts, passed=counts['통과']??0, failed=counts['실패']??0, review=counts['검토']??0;
   const completed=passed+failed+review;
@@ -164,7 +165,7 @@ function draw(){
   const list=data.runs;
   if(!list.some(r=>r.id===selected))selected=list[0]?.id;
   el('queue').replaceChildren(...list.map(r=>{
-    const status=r.human_reviewed?'내 평가 · '+r.status:r.status;
+    const status=r.human_reviewed?'내 평가 · '+r.status:r.rerun_passed?'재실행 통과':r.status;
     const b=node('button',status+' · '+(r.text||'발화 생성 전'));
     b.className='question'; b.setAttribute('aria-pressed',String(selected===r.id));
     const time=node('span','행동 응답 · '+timing(r.stage_times?.action));time.className='queue-time';b.append(time);
