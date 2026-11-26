@@ -83,12 +83,17 @@ class ScreenControlAction(StrictModel):
     control_id: str = Field(min_length=1, max_length=64)
 
 
+class ReadCart(StrictModel):
+    type: Literal["read_cart"]
+    line_ids: list[str] = Field(max_length=250)
+
+
 class Navigation(StrictModel):
     type: Literal["open_checkout", "request_cancel", "answer_information", "staff_request", "off_topic", "cannot_help", "set_boundary", "acknowledge", "previous_screen_help"]
 
 
 class OrderPlan(StrictModel):
-    actions: list[AddItems | SetDining | ShowCategory | Ask | Navigation | ScreenControlAction | RecommendInformation | SetCartQuantity | StoreInfo | MenuDetails] = Field(min_length=1, max_length=6)
+    actions: list[AddItems | SetDining | ShowCategory | Ask | Navigation | ScreenControlAction | RecommendInformation | SetCartQuantity | StoreInfo | MenuDetails | ReadCart] = Field(min_length=1, max_length=6)
 
     customer_reply: str | None = Field(max_length=240)
 
@@ -128,6 +133,7 @@ authority가 human인 예시의 guidance는 감독자가 확정한 정답이고 
 같은 메뉴 HOT과 ICE가 있고 정해지지 않았거나 온도가 모순되면 ask로 온도만 묻습니다. 스스로 정정하면 마지막 선택을 씁니다.
 ask의 text에 질문 하나, items에 가능한 메뉴 ID와 기존 수량, choices에 누를 선택지를 보존합니다. 묻는 동안 미확정 주문은 담지 마세요.
 시설 질문, 물품 요청, 주문과 무관한 질문이 끼어도 이전 주문이 취소된 게 아닙니다. 이후 짧은 답은 pending의 메뉴·수량에 연결하세요.
+현재 장바구니에 어떤 메뉴와 수량·온도가 들어 있는지 확인만 하면 read_cart를 단독으로 사용하세요. 묻는 항목이 모두 일치하면 해당 line_id만 넣고, 전체 확인이거나 묻는 항목이 다르면 line_ids를 빈 배열로 두어 실제 주문을 안내하세요. 서버가 현재 장바구니를 읽어 안내하므로 customer_reply는 null입니다.
 장바구니 수정은 해당 line_id의 최종 수량을 set_cart_quantity로 정합니다. 수량 0은 해당 줄만 삭제합니다.
 대상이 모호하면 cart_line을 ask하고 후보를 말합니다. 전체 취소는 request_cancel입니다.
 “메뉴 뭐 있어요”에는 show_category 전체, “커피 뭐 있어요”에는 커피를 고릅니다. 선호 조건 없이 둘러보면 picks는 빈 배열이고 매장 대표 메뉴를 안내합니다.

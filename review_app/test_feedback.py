@@ -189,6 +189,37 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual(actual["message"], saved["example"]["reply"])
         self.assertEqual(actual["after"],self.prepared["before"])
 
+    def test_cart_confirmation_feedback_reads_current_items_without_changes(self):
+        text = "지금 디카페인 아메리카노 하나랑 아이스 카페라떼 하나 들어간 거 맞죠?"
+        names = ("디카페인 아메리카노", "카페라떼", "유자차")
+        initial = [{"id": next(item["id"] for item in self.items
+                               if item["name"] == name and item["temperature"] == "ICE"),
+                    "quantity": 1} for name in names]
+        prepared = review.replay(self.items, initial, text)
+        before = prepared["before"]
+        cart = prepared["turn"]["state"]["cart"]
+        plan = {"actions": [{"type": "read_cart", "line_ids": [line["line_id"] for line in cart[:2]]}],
+                "customer_reply": None}
+        with closing(review.db()) as con, con:
+            con.execute("UPDATE kiosk_runs SET kind='customer',text=?,detail=? WHERE id=?",
+                        (text, review.encode({"before": before, "initial": initial, "expected": before,
+                                               "names": {}, "title": "주문 내역 확인", "example": text}), str(self.rid)))
+
+        def respond(_, role, instructions, payload, fields, **kwargs):
+            if "plan" in fields:
+                return {"plan": plan, "label": "기타", "clarification": ""}
+            return {"verdict": "통과", "certain": True, "reason": "주문 내역을 상태 변경 없이 안내하였습니다."}
+
+        feedback = "담긴 두 음료의 메뉴명과 수량, 온도만 확인해 주세요. 화면과 장바구니는 유지하세요."
+        with patch.object(review, "agent", side_effect=respond), patch.object(planner, "decide_order", return_value=plan):
+            result = review.submit_final_and_evaluate(self.rid, review.FinalAnswer(feedback=feedback))
+        self.assertEqual(result["example"]["reply"], "아이스 디카페인 아메리카노 1잔, 아이스 카페라떼 1잔 담겨 있어요.")
+        self.assertEqual(result["example"]["expected"], before)
+        with closing(review.db()) as con:
+            rerun = con.execute("SELECT detail FROM kiosk_runs WHERE id=?", (result["reevaluation"]["id"],)).fetchone()
+        self.assertEqual(result["reevaluation"]["status"], "통과", json.loads(rerun["detail"]).get("error"))
+        self.assertEqual(read_approved()[0]["guidance"], feedback)
+
     def test_temperature_feedback_uses_catalog_variants(self):
         text = "유자차는 뜨거운 걸로는 없어요? 차가운 것만 되나 해서요."
         before = review.replay(self.items,[],text)["before"]

@@ -7,7 +7,7 @@ from contextlib import closing, contextmanager
 from time import perf_counter
 from pathlib import Path
 from typing import Literal
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import UUID, uuid5
 
@@ -408,8 +408,22 @@ def submit_final(rid: UUID, body: FinalAnswer):
             raise HTTPException(409, "정답이 변경되었습니다. 새로 고친 뒤 다시 저장해 주세요.")
         try:
             correction = interpret(agent, replay, get_menus()["items"], row, detail, json.loads(prior) if prior else None, feedback)
+        except HTTPError as exc:
+            if exc.code == 429:
+                try:
+                    code = json.load(exc)["error"]["code"]
+                except (ValueError, KeyError, TypeError):
+                    code = None
+                if code in ("insufficient_quota", "credit_balance_exhausted"):
+                    raise HTTPException(502, "GPT API 결제 한도 또는 크레딧이 부족해 정답을 변환하지 못했습니다.") from exc
+                raise HTTPException(502, "GPT API 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.") from exc
+            if exc.code in (401, 403):
+                raise HTTPException(502, "GPT API 인증 또는 접근 권한을 확인해 주세요.") from exc
+            raise HTTPException(502, f"GPT API가 요청을 처리하지 못했습니다 (HTTP {exc.code}).") from exc
+        except URLError as exc:
+            raise HTTPException(502, "GPT API에 연결하지 못해 정답을 변환하지 못했습니다.") from exc
         except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
-            raise HTTPException(502, "정답을 실행해 검증하지 못했습니다. 입력한 평가로 다시 시도해 주세요.") from exc
+            raise HTTPException(502, "입력한 정답을 키오스크 동작으로 검증하지 못했습니다. 정답은 저장되지 않았습니다.") from exc
         with con:
             con.execute("BEGIN IMMEDIATE")
             latest = current()

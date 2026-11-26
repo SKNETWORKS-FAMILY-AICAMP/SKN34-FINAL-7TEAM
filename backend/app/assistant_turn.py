@@ -128,6 +128,24 @@ def previous_screen_reply(state):
     }[phase]
 
 
+def cart_reply(cart, line_ids):
+    if not cart:
+        return "아직 주문 목록에 담긴 메뉴가 없어요."
+    selected = set(line_ids)
+    descriptions = []
+    for line in cart:
+        if selected and line["line_id"] not in selected:
+            continue
+        temperature = {"ICE": "아이스 ", "HOT": "따뜻한 "}.get(line.get("temperature"), "")
+        unit = "잔" if temperature else "개"
+        description = f'{temperature}{line["name"]} {line["quantity"]}{unit}'
+        if len(", ".join([*descriptions, description])) > 220:
+            return (", ".join(descriptions) + " 등이 담겨 있어요. 전체 주문은 화면에서 확인해 주세요."
+                    if descriptions else "담긴 메뉴는 화면의 주문 목록에서 확인해 주세요.")
+        descriptions.append(description)
+    return ", ".join(descriptions) + " 담겨 있어요."
+
+
 def render_plan(plan, by_id, categories, repository, action, evidence=None, state=None):
     actions = [dict(step) for step in plan["actions"]]
     last = actions[-1]
@@ -164,6 +182,8 @@ def render_plan(plan, by_id, categories, repository, action, evidence=None, stat
             raise OrderProviderError("invalid_information_recommendation")
         names = list(dict.fromkeys(candidates[key] for key in ids))
         actions[-1] = {"type":"inform", "text":"카페인 0mg으로 표시된 음료로는 " + ", ".join(names) + "가 있어요."}
+    elif kind == "read_cart":
+        actions[-1] = {"type": "inform", "text": cart_reply(state["cart"], last["line_ids"])}
     elif kind == "answer_information":
         if (evidence or {}).get("caffeine_free_menus"):
             action = {"type":"inform", "text":"카페인 0mg으로 표시된 음료가 있어요. 어떤 종류를 원하세요?"}
@@ -234,7 +254,7 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
 
 
 def validate_plan(actions, catalog, categories, cart=(), controls=()):
-    information = {"store_info", "menu_details", "answer_information", "recommend_information", "staff_request", "off_topic", "cannot_help", "set_boundary", "acknowledge", "previous_screen_help"}
+    information = {"read_cart", "store_info", "menu_details", "answer_information", "recommend_information", "staff_request", "off_topic", "cannot_help", "set_boundary", "acknowledge", "previous_screen_help"}
     terminal = information | {"ask", "open_checkout", "request_cancel", "show_category"}
     line_ids = {line.get("line_id") for line in cart}
     control_ids = {control["id"] for control in controls}
@@ -253,6 +273,8 @@ def validate_plan(actions, catalog, categories, cart=(), controls=()):
                     raise OrderProviderError("invalid_recommendation")
         if kind == "menu_details" and action["menu_id"] not in catalog:
             raise OrderProviderError("invalid_menu")
+        if kind == "read_cart" and (len(actions) != 1 or not set(action["line_ids"]) <= line_ids):
+            raise OrderProviderError("invalid_cart_read")
         if kind == "set_cart_quantity" and action["line_id"] not in line_ids:
             raise OrderProviderError("invalid_cart_line")
         if kind == "ask" and any(item_id not in catalog for item in action["items"] for item_id in item["menu_ids"]):
