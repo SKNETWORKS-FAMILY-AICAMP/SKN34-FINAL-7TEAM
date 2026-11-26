@@ -55,6 +55,27 @@ class OrderRunTest(unittest.TestCase):
         self.assertEqual(run["status"],"실패")
         self.assertIn("category",run["detail"]["mismatch"])
 
+    def test_judge_receives_catalog_evidence_for_category_and_spoken_items(self):
+        items = review.get_menus()["items"]
+        spec = review.case_spec("quantity", items)
+        text = "디카페인 커피 뭐 있어요?"
+        spec["expected"] = {"category": "디카페인"}
+        decision = {"source": "openai",
+                    "actions": [{"type": "show_category", "category": "디카페인", "picks": []}],
+                    "customer_reply": "디카페인 아메리카노, 디카페인 카페라떼 메뉴가 있어요."}
+
+        def judge(rid, role, instructions, payload, fields):
+            facts = payload["공개 자료"]
+            self.assertEqual(facts["visible_category"]["name"], "디카페인")
+            for name in ("디카페인 아메리카노", "디카페인 카페라떼"):
+                self.assertTrue(facts["visible_category"]["registered_menus"][name])
+                self.assertIn(name, {item["name"] for item in facts["matched_menus"]})
+            return {"verdict": "통과", "certain": True, "reason": "등록 카테고리와 안내 메뉴가 일치합니다."}
+
+        with patch.object(review, "assistant_turn", return_value=decision), patch.object(review, "agent", side_effect=judge):
+            result = review.execute_case(review.Execution(id=uuid4(), kind="quantity", text=text), spec_override=spec)
+        self.assertEqual(result["status"], "통과")
+
     def test_full_model_is_the_default_for_all_three_roles(self):
         from backend.app.openai_order import order_model
         with patch.dict(os.environ, clear=True):

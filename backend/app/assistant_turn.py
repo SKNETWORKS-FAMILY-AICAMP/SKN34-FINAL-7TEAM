@@ -110,7 +110,7 @@ def public_context(repository, evidence, catalog, transcript_history, state):
         current = menu_index[menu_id]
         facts = repository.menus.get(menu_id, {}).get("menu_facts", {})
         row = {"menu_id": menu_id, "name": current["name"], "temperature": current.get("temperature"),
-               "description": current.get("description_raw")}
+               "description": current.get("description_raw"), "price_krw": current.get("price")}
         volume = facts.get("serving_size") or {}
         if volume.get("status") == "available":
             row["serving_size"] = {key: volume.get(key) for key in ("value", "unit", "kind", "basis")}
