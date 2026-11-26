@@ -11,6 +11,7 @@ from pathlib import Path
 
 _snapshot = ContextVar("feedback_snapshot", default=None)
 _trace = ContextVar("feedback_trace", default=None)
+_trial = ContextVar("feedback_trial", default=None)
 
 
 def normalized(text):
@@ -38,8 +39,9 @@ def read_approved():
 
 
 @contextmanager
-def feedback_scope(examples=None):
+def feedback_scope(examples=None, trial=None):
     ids = []
+    trial_token = _trial.set(trial)
     token = _snapshot.set(examples)
     trace = _trace.set(ids)
     try:
@@ -47,6 +49,11 @@ def feedback_scope(examples=None):
     finally:
         _trace.reset(trace)
         _snapshot.reset(token)
+        _trial.reset(trial_token)
+
+
+def trial_feedback():
+    return _trial.get()
 
 
 def grams(text):

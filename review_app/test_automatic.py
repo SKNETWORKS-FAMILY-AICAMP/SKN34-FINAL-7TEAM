@@ -18,7 +18,7 @@ class AutomaticReviewTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.enterContext(patch.object(store, "DB_PATH", Path(tmp.name)/"runs.db"))
-        self.enterContext(patch.dict(os.environ, OPENAI_API_KEY="offline"))
+        self.enterContext(patch.dict(os.environ, OPENAI_API_KEY="offline", CAIFE_REVIEW_DB=str(Path(tmp.name)/"runs.db")))
         self.enterContext(patch.object(automatic,"wake"))
         automatic.initialize()
 
@@ -58,6 +58,61 @@ class AutomaticReviewTest(unittest.TestCase):
         self.assertEqual(unrelated["detail"]["rubric"],"2번 기준")
         self.assertEqual(unrelated["detail"]["generation"]["annotation_response_id"],"annotation-pack")
         self.assertTrue(all(r["kind"]=="customer" and r["detail"]["generation"]["response_id"]=="test-pack" for r in dashboard["runs"]))
+
+    def test_failed_case_is_corrected_once_and_only_verified_feedback_is_published(self):
+        from backend.app import assistant_turn as planner
+        from backend.app.provider_usage import before_request, record_response
+
+        items = review.get_menus()["items"]
+        spec = review.case_spec("quantity", items)
+        correction = "이미 담은 음료의 최종 수량을 한 잔으로 줄이세요."
+        for pass_retry in (True, False):
+            text = "담긴 양을 최종 한 잔으로 줄여 주오" if pass_retry else "주문 목록에서 음료는 한 잔만 남겨주셔요"
+            rid = uuid4()
+            job = automatic.start(automatic.Job(target=1, budget_cents=100))["job"]
+
+            def receipt():
+                return {"id":str(uuid4()), "model":batch_meter.review_model("supervisor"),
+                        "usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120}}
+
+            def order(key, payload):
+                before_request({"model":batch_meter.review_model("action_generator"), "max_output_tokens":600})
+                record_response(receipt())
+                self.assertNotIn(text, {example["text"] for example in payload.get("approved_examples", [])})
+                trial = payload.get("trial_feedback")
+                if trial:
+                    self.assertEqual(trial, {"guidance": correction, "human": False})
+                quantity = 1 if trial and pass_retry else 2
+                return {"actions":[{"type":"set_cart_quantity","line_id":payload["state"]["cart"][0]["line_id"],
+                                    "quantity":quantity}], "customer_reply":None}
+
+            def judge(run_id, role, instructions, payload, fields):
+                before_request({"model":batch_meter.review_model(role), "max_output_tokens":350})
+                review.meter(run_id, role, receipt())
+                self.assertNotIn(correction, str(payload))
+                if "correction" in fields:
+                    return {"verdict":"실패", "certain":True, "reason":"수량 불일치", "correction":correction}
+                return {"verdict":"통과" if pass_retry else "실패", "certain":True, "reason":"실행 결과를 확인했습니다."}
+
+            from backend.app.review_feedback import read_approved
+            with batch_meter.billed_job(job["id"]), patch.object(planner,"decide_order",side_effect=order) as actor, patch.object(review,"agent",side_effect=judge):
+                result = review.execute_case(review.Execution(id=rid, kind="quantity", text=text),spec_override=spec,bulk=True)
+            self.assertEqual(actor.call_count, 2)
+            self.assertEqual(result["status"], "실패")
+            self.assertEqual(result["auto_retry"]["status"], "통과" if pass_retry else "실패")
+            self.assertEqual(automatic.latest()["job"]["spent"], 4 * batch_meter.price_nanodollars("gpt-6.2-sol", 100, 20, 0))
+            with closing(review.db()) as con, con:
+                con.execute("UPDATE auto_jobs SET state='완료' WHERE id=?", (job["id"],))
+            approved = [sample for sample in read_approved() if sample["text"] == text]
+            pending = review.dashboard("평가 대기")["runs"]
+            if pass_retry:
+                self.assertEqual(approved[0]["guidance"], correction)
+                self.assertEqual(approved[0]["expected"]["cart"][0]["quantity"], 1)
+                self.assertEqual(pending, [])
+            else:
+                self.assertEqual(approved, [])
+                self.assertEqual([row["id"] for row in pending], [str(rid)])
+                self.assertEqual(pending[0]["auto_retry"]["status"], "실패")
 
     def test_invalid_annotation_cannot_be_routed(self):
         from question_scenarios import make_questions

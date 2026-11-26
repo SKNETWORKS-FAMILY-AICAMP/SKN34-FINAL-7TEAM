@@ -88,10 +88,26 @@ function showDetail() {
   block(judge,'자동 판정',r.status);
   block(judge,'판정 이유',d.reason||d.error);
   if(d.mismatch?.length) block(judge,'기대와 달랐던 항목',d.mismatch.map(k=>terms[k]??k).join(', '));
+  const retry=r.auto_retry;
+  block(judge,'자동 교정 피드백',d.suggested_feedback??(d.trial_kind==='auto'?d.feedback:null));
+  if(retry){
+    block(judge,'자동 재평가', [retry.status,retry.disposition].filter(Boolean).join(' · '));
+    if(retry.actions) block(judge,'재실행 동작',retry.actions.map(a=>describeAction(a,retry.names??names)).join(' → ')||'안내만 하였습니다.');
+    block(judge,'재실행 응대',retry.message);
+    if(retry.after) block(judge,'재실행 후 주문',state(retry.after,retry.names??names));
+    block(judge,'재평가 근거',retry.reason??retry.error);
+  }
   const approved=r.approved_example?JSON.parse(r.approved_example):null;
   if(['통과','실패','검토','오류'].includes(r.status)) {
     const supervisor=node('section',''); supervisor.className='supervisor';
     supervisor.append(node('h3','내 최종 평가'));root.append(supervisor);
+    if(r.human_retry){
+      const attempt=r.human_retry;
+      block(supervisor,'내 수정안 재평가', [attempt.status,attempt.disposition].filter(Boolean).join(' · '));
+      block(supervisor,'입력한 피드백',attempt.feedback);
+      block(supervisor,'수정안 적용 결과',attempt.message);
+      block(supervisor,'수정안 판정 근거',attempt.reason??attempt.error);
+    }
     if(approved?.authority==='human'){
 
       block(supervisor,'정답 행동',approved.actions.map(a=>describeAction(a,names)).join(' → '));
@@ -107,7 +123,8 @@ function showDetail() {
     const form=node('form',''), label=node('label',canTrain?'이 상황에서 어떻게 응대해야 하나요?':'이 오류를 어떻게 평가하나요?');
     const comment=node('textarea',''); comment.required=true;comment.maxLength=600;
     comment.placeholder=!canTrain?'예: 질문 생성 중 멈췄습니다. 다시 실행해 주세요.':'예: 두 잔을 더 담지 말고, 이미 담긴 커피를 두 잔으로 바꿔 주세요.';
-    comment.value=drafts.get(r.id)?.text??(approved?.authority==='human'?approved.guidance:'');
+    comment.value=drafts.get(r.id)?.text??(r.human_retry?.feedback??(approved?.authority==='human'?approved.guidance
+      : d.suggested_feedback??(d.trial_kind==='auto'?d.feedback:'')));
     const base=drafts.has(r.id)?drafts.get(r.id).revision:r.revision;
     comment.oninput=()=>drafts.set(r.id,{text:comment.value,revision:base});
     label.append(comment);
@@ -119,14 +136,15 @@ function showDetail() {
     form.onsubmit=e=>{e.preventDefault();task(async()=>{
       const recordOnly=e.submitter===note||!canTrain;
       const path=recordOnly?'/review-note':'/final';
-      if(!recordOnly)el('notice').textContent='정답을 저장하고 같은 발화를 재평가하고 있습니다…';
+      if(!recordOnly)el('notice').textContent='같은 발화에서 수정안을 검증하고 있습니다…';
       const saved=await api('/api/runs/'+r.id+path,{feedback:comment.value,revision:base});
       drafts.delete(r.id);
       if(recordOnly)return '피드백을 평가 기록에 저장했습니다.';
       const result=saved.reevaluation;
+      if(!saved.published) return '수정안 재평가 결과 · '+result.status+' · 승인 사례에 반영되지 않았습니다.';
       switchView('평가 기록',false);
-      selected=result.id;
-      return '정답을 저장했습니다. 재평가 결과 · '+result.status;
+      selected=r.id;
+      return result?'재평가를 통과해 최종 정답을 저장했습니다.':'이미 저장된 최종 정답입니다.';
     });};
     if(needsReview(r)){
       supervisor.append(form);
@@ -146,6 +164,8 @@ function showDetail() {
   if(Object.values(times).some(t=>t.basis==='receipts'))field(dl,'시간 산정','약으로 표시한 시간은 실행 시작 시각과 단계별 응답 수신 시각의 차이입니다. 기존 기록의 정밀도는 1초입니다.');
   field(dl,'질문·행동·평가 예상 비용',cost(receipts));
   if(finalReceipts.length)field(dl,'최종 평가 해석 비용',cost(finalReceipts)+' · '+finalReceipts.reduce((n,row)=>n+row.total,0).toLocaleString()+'토큰');
+  if(retry)field(dl,'자동 재평가 비용',cost(data.usage.filter(row=>row.run_id===retry.id)));
+  if(r.human_retry)field(dl,'내 수정안 재평가 비용',cost(data.usage.filter(row=>row.run_id===r.human_retry.id)));
   field(dl,'역할별 사용량',receipts.map(t=>terms[t.role]+' · '+cost([t])+' · '+t.total.toLocaleString()+'토큰').join('\n')||'기록 없음');
   if(gen?.batch_size>1)field(dl,'질문 생성 비용','묶음 생성 비용은 누적 예상 비용에 포함됩니다.');
   if(d.expected)field(dl,'자동 평가의 기준 상태',state(d.expected,names));
@@ -153,7 +173,7 @@ function showDetail() {
   if(d.examples_used)field(dl,'참고한 승인 사례',d.examples_used.length+'건');
   if(gen)field(dl,'질문 생성 모델',gen.model);
   if(r.triage_note && r.disposition!=='사용자 승인')field(dl,'처리 사유',r.triage_note);
-  const retry=node('button','같은 발화로 다시 실행');retry.className='button';retry.onclick=()=>start(r.id,!needsReview(r));audit.append(retry);
+  const retryButton=node('button','같은 발화로 다시 실행');retryButton.className='button';retryButton.onclick=()=>start(r.id,!needsReview(r));audit.append(retryButton);
 }
 function needsReview(r){return !r.human_reviewed && !r.case_completed && ['실패','검토','오류'].includes(r.status);}
 function draw(){
@@ -236,7 +256,8 @@ function start(parent=null, completedCase=false){
   return task(async()=>{
     const id=crypto.randomUUID();
     const result=await api('/api/runs',{id,kind:el('scenario').value,text:el('utterance').value,generate:el('generate').checked,parent});
-    switchView(completedCase||result.status==='통과'?'평가 기록':'평가 대기',false);selected=id;
+    const autoPassed=['자동 승인','기존 승인 유지'].includes(result.auto_retry?.disposition);
+    switchView(completedCase||result.status==='통과'||autoPassed?'평가 기록':'평가 대기',false);selected=id;
   },'실행 결과와 응답 시간을 저장했습니다.');
 }
 el('start').onsubmit=e=>{e.preventDefault();start();};

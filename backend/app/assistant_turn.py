@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from .assistant_evidence import OrderEvidence, compact, local_information_action
-from .review_feedback import select_examples
+from .review_feedback import select_examples, trial_feedback
 from .openai_order import OrderPlan, OrderProviderError, decide_order
 
 router = APIRouter(prefix="/api/assistant")
@@ -163,9 +163,11 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
         categories = {"전체"} | {category for item in catalog for category in item.get("categories", [])}
         try:
             examples = select_examples(turn.transcript, state, history)
+            trial = trial_feedback()
             plan = OrderPlan.model_validate(decide_order(key, {
                 **catalog_context(catalog, categories),
                 **({"approved_examples": examples} if examples else {}),
+                **({"trial_feedback": trial} if trial else {}),
                 "transcript": turn.transcript, "history": history, "state": state,
                 "public_facts": public_context(repository, evidence, catalog, history, state),
             })).model_dump()

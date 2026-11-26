@@ -99,7 +99,7 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual(history[0]["reviews"][0]["feedback"], feedback)
         self.assertEqual(review.dashboard("평가 대기")["runs"], [])
 
-    def test_final_save_replays_once_against_the_saved_answer(self):
+    def test_final_feedback_is_published_only_after_passing_reevaluation(self):
         feedback = "장바구니에 남길 최종 수량을 세 잔으로 변경하세요."
         def plan(quantity):
             action = {"type":"set_cart_quantity","line_id":self.prepared["turn"]["state"]["cart"][0]["line_id"],"quantity":quantity}
@@ -109,20 +109,26 @@ class FeedbackTest(unittest.TestCase):
                 return {"plan":plan(3),"label":"수량_변경","clarification":""}
             self.assertEqual(payload["감독 확정 정답"]["guidance"],feedback)
             return {"verdict":"통과","certain":True,"reason":"검증"}
-        with patch.object(review,"agent",side_effect=agent) as judge, patch.object(planner,"decide_order",return_value=plan(1)) as actor:
-            result = review.submit_final_and_evaluate(self.rid,review.FinalAnswer(feedback=feedback))
-            repeat = review.submit_final_and_evaluate(self.rid,review.FinalAnswer(feedback=feedback))
+        body = review.FinalAnswer(feedback=feedback)
+        with patch.object(review,"agent",side_effect=agent), patch.object(planner,"decide_order",return_value=plan(1)) as actor:
+            failed = review.submit_final_and_evaluate(self.rid,body)
+            self.assertEqual(actor.call_args.args[1]["trial_feedback"], {"guidance": feedback, "human": True})
+        self.assertEqual(failed["reevaluation"]["status"],"실패")
+        self.assertFalse(failed["published"])
+        self.assertEqual(read_approved(), [])
+        pending = review.dashboard("내 검토 대기")["runs"]
+        self.assertEqual([run["id"] for run in pending], [str(self.rid)])
+        self.assertEqual(pending[0]["human_retry"]["id"], failed["reevaluation"]["id"])
+
+        with patch.object(review,"agent",side_effect=agent) as judge, patch.object(planner,"decide_order",return_value=plan(3)) as actor:
+            result = review.submit_final_and_evaluate(self.rid,body)
+            repeat = review.submit_final_and_evaluate(self.rid,body)
             self.assertEqual(judge.call_count,2)
             self.assertEqual(actor.call_count,1)
-        self.assertEqual(result,repeat)
-        self.assertEqual(result["reevaluation"]["status"],"실패")
+        self.assertEqual(result["reevaluation"]["id"], repeat["reevaluation"]["id"])
+        self.assertTrue(result["published"])
+        self.assertEqual(result["reevaluation"]["status"],"통과")
         self.assertEqual(review.dashboard("내 검토 대기")["runs"], [])
-        history = {run["id"]:run for run in review.dashboard("평가 기록")["runs"]}
-        retry = history[result["reevaluation"]["id"]]
-        self.assertEqual(retry["parent"],str(self.rid))
-        self.assertEqual(retry["status"], "실패")
-        self.assertTrue(retry["case_completed"])
-        self.assertTrue(history[str(self.rid)]["human_reviewed"])
         self.assertEqual(read_approved()[0]["guidance"],feedback)
 
     def test_final_review_moves_sibling_attempts_but_not_independent_orders(self):

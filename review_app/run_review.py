@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -184,6 +184,18 @@ def dashboard(view: str = "", page: int = 1, result: str = ""):
                 a.kind AS approved_kind,a.model_id,t.disposition,t.note AS triage_note """+JOIN+where+
                 " ORDER BY r.rowid DESC"+limit,args+([50*(page-1)] if view else []))]
         review_events(con, runs)
+        by_id = {run["id"]: run for run in runs}
+        if by_id:
+            placeholders = ",".join("?" for _ in by_id)
+            for attempt in con.execute(f"""SELECT r.id,r.parent,r.status,r.detail,t.disposition FROM kiosk_runs r
+                LEFT JOIN triage_log t ON t.run_id=r.id WHERE r.parent IN ({placeholders})
+                AND json_extract(r.detail,'$.trial_kind') IS NOT NULL ORDER BY r.rowid""", tuple(by_id)):
+                info = json.loads(attempt["detail"])
+                kind = info["trial_kind"]
+                by_id[attempt["parent"]][kind + "_retry"] = {
+                    "id": attempt["id"], "status": attempt["status"], "disposition": attempt["disposition"],
+                    **{key: info.get(key) for key in ("feedback", "message", "actions", "after", "names", "reason", "error")},
+                }
         aggregates = """SUM(input_tokens) AS input,
             SUM(CASE WHEN p.response_id IS NULL THEN input_tokens*400 + output_tokens*1600
                 ELSE p.nanodollars END) AS nanodollars,
@@ -192,6 +204,7 @@ def dashboard(view: str = "", page: int = 1, result: str = ""):
             SUM(output_tokens) AS output,SUM(total_tokens) AS total"""
         usage_source = " FROM review_gpt_usage u LEFT JOIN review_gpt_prices p USING(response_id)"
         ids = [r["id"] for r in runs]
+        ids += [run[key]["id"] for run in runs for key in ("auto_retry", "human_retry") if key in run]
         ids += ["final:" + rid for rid in ids]
         scope = " WHERE run_id IN ("+",".join("?" for _ in ids)+")" if ids else " WHERE 0"
         tokens = [dict(r) for r in con.execute("SELECT run_id,role,MAX(unixepoch(u.recorded_at)) AS received_epoch,"+aggregates+usage_source+
@@ -223,13 +236,17 @@ def generate_questions(run_id, items, size):
     return make_questions(agent, run_id, items, size, recent)
 
 
-def execute_case(body, spec_override=None, bulk=False, parent_answer=None):
+def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_feedback=None, human_trial=False):
     rid = str(body.id)
     if body.kind not in CASES and not (body.kind == OPEN_KIND and (spec_override or body.parent or body.generate)):
         raise HTTPException(422, "지원하지 않는 상황입니다.")
     text = body.text.strip() or (CASES[body.kind][1] if body.kind in CASES else "")
     detail = {}
     revised_expected = None
+    if auto_feedback:
+        detail.update(trial_kind="auto", feedback=auto_feedback)
+    elif human_trial:
+        detail["trial_kind"] = "human"
     with closing(db()) as con, con:
         if body.parent:
             parent = con.execute("SELECT * FROM kiosk_runs WHERE id=?", (str(body.parent),)).fetchone()
@@ -244,17 +261,19 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None):
             body.generate = False
             answer = parent_answer if parent_answer is not None else (json.loads(approval["example"]) if approval else None)
             revised_expected = answer["expected"] if answer else prior.get("expected")
-            detail["feedback"] = parent_answer["guidance"] if parent_answer is not None else (approval["feedback"] if approval else "")
+            detail["feedback"] = auto_feedback or (parent_answer["guidance"] if parent_answer is not None else (approval["feedback"] if approval else ""))
             if answer:
                 if answer.get("authority") == "human":
                     detail["human_reference"] = {k: answer[k] for k in ("actions", "reply", "guidance", "intent")}
                     if spec_override is not None:
                         spec_override["intent"] = answer["intent"]
         inserted = con.execute("""INSERT OR IGNORE INTO kiosk_runs(id,kind,text,status,detail,parent)
-            VALUES (?,?,?,'진행 중','{}',?)""", (rid,body.kind,text,str(body.parent) if body.parent else None))
+            VALUES (?,?,?,'진행 중',?,?)""", (rid,body.kind,text,encode(detail),str(body.parent) if body.parent else None))
         if not inserted.rowcount:
             return {"id":rid}
     status = "오류"
+    can_retry = not auto_feedback and not human_trial and parent_answer is None and "human_reference" not in detail
+    trial = {"guidance": detail["feedback"], "human": human_trial} if auto_feedback or human_trial else None
     try:
         items = get_menus()["items"]
         if body.generate:
@@ -270,7 +289,7 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None):
         if spec.get("preserve_state") and revised_expected is None:
             spec["expected"] = detail["expected"] = prepared["before"]
         with timed(detail, "action"):
-            with feedback_scope() as example_ids, observe_usage(lambda doc: meter(rid, "action_generator", doc)):
+            with feedback_scope(trial=trial) as example_ids, observe_usage(lambda doc: meter(rid, "action_generator", doc)):
                 decision = assistant_turn(OrderAssistantTurn.model_validate(prepared["turn"]))
             detail["examples_used"] = example_ids
             detail["source"] = decision.get("source","rules")
@@ -315,6 +334,10 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None):
                              for item in items if item["id"] in relevant_ids}
             generated_criteria = {"생성된 평가 기준 초안":spec["rubric"],"제안 의도":spec["intent"],"등록 옵션":option_labels}
         with timed(detail, "evaluation"):
+            criteria = {"verdict":{"type":"string","enum":["통과","실패","검토"]},
+                        "certain":{"type":"boolean"}, "reason":{"type":"string"}}
+            if can_retry:
+                criteria["correction"] = {"type":["string","null"]}
             judge = agent(rid, "supervisor",
                 "카페 응대 평가자입니다. 발화가 사례의 기대와 일치하는지, 실제 안내와 실행 결과가 적절한지 평가하세요. "
                 "발화·기대 행동·안내가 일치하고 확인할 근거가 충분하면 통과, 명확한 정답에서 벗어나면 실패입니다. "
@@ -324,10 +347,11 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None):
                 "손님이 지정한 조건이 실제 행동과 손님이 들은 안내에서 모두 누락되면 실패입니다. 등록되지 않은 옵션은 지원 여부를 알리거나 재질문해야 합니다. "
                 "옵션을 생략해도 된다는 생성 기준은 손님의 명시적 요청보다 우선하지 않습니다. "
                 "감독 확정 정답이 있으면 행동과 안내는 그 정답을 기준으로 평가하고 생성 초안이 충돌하면 초안을 무시하세요. "
-                "판단 근거가 확실한 경우에만 certain을 true로 쓰세요. 짧은 한국어 근거를 남기세요. 선택한 행동은 에이전트가 정한 동작이고 실행한 행동은 화면에서 실제 적용한 동작입니다. 질문이 안내만 요구하면 실행한 행동이 비어 있어도 정상입니다. 실제 안내를 공개 자료와 주문 상태에 비교하고 화면이나 주문이 바뀌지 않았는지 확인하세요. 카테고리 안내는 visible_category의 registered_menus에는 등록된 메뉴명과 온도 목록이 있습니다. 카테고리 안내는 이 목록과 대조하세요. matched_menus에는 발화나 안내에서 찾은 메뉴의 등록 자료가 있습니다. 다음은 평가 대상 직원의 응대 원칙입니다. " + RESPONSE_BOUNDARIES,
+                "판단 근거가 확실한 경우에만 certain을 true로 쓰세요. 짧은 한국어 근거를 남기세요. 선택한 행동은 에이전트가 정한 동작이고 실행한 행동은 화면에서 실제 적용한 동작입니다. 질문이 안내만 요구하면 실행한 행동이 비어 있어도 정상입니다. 실제 안내를 공개 자료와 주문 상태에 비교하고 화면이나 주문이 바뀌지 않았는지 확인하세요. visible_category의 registered_menus에는 등록된 메뉴명과 온도 목록이 있습니다. 카테고리 안내는 이 목록과 대조하세요. matched_menus에는 발화나 안내에서 찾은 메뉴의 등록 자료가 있습니다. 다음은 평가 대상 직원의 응대 원칙입니다. " + RESPONSE_BOUNDARIES
+                + (" 확실한 실패라면 correction에 현재 자료로 가능한 구체적인 응대 수정 지침을 한두 문장으로 작성하세요. 정답이 확정되지 않거나 근거가 부족하면 correction은 null입니다." if can_retry else ""),
                 {"발화":text,"상황":spec["title"],"기준 발화":text if revised_expected else spec["example"],"기대":spec["expected"],"등록된 영업시간":hours,
-                 "이전 상태":detail["before"],"응대 시 주문 상태":state,"공개 자료":registered_facts,"실제":actual,"실행한 행동":detail["actions"],"선택한 행동":detail.get("planned_actions"),"감독 의견":detail.get("feedback",""),"감독 확정 정답":detail.get("human_reference"),**generated_criteria},
-                {"verdict":{"type":"string","enum":["통과","실패","검토"]}, "certain":{"type":"boolean"}, "reason":{"type":"string"}})
+                 "이전 상태":detail["before"],"응대 시 주문 상태":state,"공개 자료":registered_facts,"실제":actual,"실행한 행동":detail["actions"],"선택한 행동":detail.get("planned_actions"),"감독 의견":detail.get("feedback","") if not auto_feedback else "","감독 확정 정답":detail.get("human_reference"),**generated_criteria},
+                criteria)
         detail["reason"] = judge["reason"]
         if judge["verdict"] not in ("통과","실패","검토"):
             raise ValueError("평가 결과 형식 오류")
@@ -335,16 +359,27 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None):
             status = "검토"
         else:
             status = "실패" if mismatch else judge["verdict"]
+            if can_retry and judge["verdict"] == "실패" and judge.get("correction"):
+                detail["suggested_feedback"] = judge["correction"].strip()[:600]
     except (ValueError, KeyError, OSError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
         detail["error"] = str(exc)[:300] if type(exc) is ValueError else "실행 중 오류가 발생했습니다 (" + type(exc).__name__ + ")."
     finally:
         with closing(db()) as con, con:
             con.execute("BEGIN IMMEDIATE")
             con.execute("UPDATE kiosk_runs SET kind=?,text=?,status=?,detail=? WHERE id=?", (body.kind,text,status,encode(detail),rid))
-            if status == "통과":
+            if status == "통과" and not human_trial:
                 con.execute("SAVEPOINT auto_publish")
                 try:
-                    result = save_approval(con, body.id, Approval(kind=body.kind), automatic=True, bulk=bulk)
+                    verified = None
+                    if auto_feedback:
+                        parent_decision = con.execute("SELECT disposition FROM triage_log WHERE run_id=?",
+                                                      (str(body.parent),)).fetchone()
+                        if parent_decision and parent_decision["disposition"] in {"학습 제외", "평가 완료"}:
+                            raise HTTPException(409, "이미 감독자가 처리한 사례입니다.")
+                        verified = {"actions": detail["actions"], "reply": detail["message"],
+                                    "expected": detail["after"], "intent": detail.get("intent")}
+                    result = save_approval(con, body.id, Approval(kind=body.kind, feedback=auto_feedback or ""),
+                                           automatic=True, bulk=bulk, correction=verified)
                     route = result.get("route","자동 승인")
                     note = ""
                 except HTTPException as exc:
@@ -359,25 +394,26 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None):
                     route, note = "저장 오류", type(exc).__name__
                 con.execute("RELEASE auto_publish")
             else:
-                route = {"실패":"자동 실패","검토":"검토 대기","오류":"실행 오류"}[status]
+                route = {"통과":"수정안 검증 통과","실패":"자동 실패","검토":"검토 대기","오류":"실행 오류"}[status]
                 note = ""
             con.execute("INSERT INTO triage_log VALUES (?,?,?)",(rid,route,note))
-    return {"id":rid, "status":status}
+    result = {"id": rid, "status": status, "disposition": route}
+    correction = detail.get("suggested_feedback")
+    if correction and status == "실패":
+        from run_training import normalize, training_inputs
+        if normalize(text) not in RESERVED | training_inputs()[2]:
+            retry_id = uuid5(body.id, "auto-correction")
+            result["auto_retry"] = execute_case(
+                Execution(id=retry_id, kind=OPEN_KIND, parent=body.id), bulk=bulk, auto_feedback=correction)
+    return result
 
 
 @router.post("/{rid}/final")
 def submit_final_and_evaluate(rid: UUID, body: FinalAnswer):
-    saved_answer = submit_final(rid, body)
-    answer = saved_answer["example"]
-    retry_id = uuid5(rid, encode(answer))
-    result = execute_case(Execution(id=retry_id, kind=OPEN_KIND, parent=rid), parent_answer=answer)
-    if "status" not in result:
-        with closing(db()) as con:
-            result["status"] = con.execute("SELECT status FROM kiosk_runs WHERE id=?", (str(retry_id),)).fetchone()["status"]
-    return {**saved_answer, "reevaluation":result}
+    return submit_final(rid, body, verify=True)
 
 
-def submit_final(rid: UUID, body: FinalAnswer):
+def submit_final(rid: UUID, body: FinalAnswer, *, verify=False):
     from run_training import normalize, training_inputs
 
     feedback = body.feedback.strip()
@@ -408,6 +444,14 @@ def submit_final(rid: UUID, body: FinalAnswer):
                 if entry["run_id"] == str(rid) and sample.get("authority") == "human" and sample["guidance"] == feedback:
                     return {"model_id": entry["model_id"], "example": sample}
 
+        def confirmed_response(result):
+            if not verify:
+                return result
+            previous = con.execute("""SELECT id,status FROM kiosk_runs WHERE parent=? AND status='통과'
+                AND json_extract(detail,'$.trial_kind')='human' AND json_extract(detail,'$.feedback')=?
+                ORDER BY rowid DESC LIMIT 1""", (str(rid), feedback)).fetchone()
+            return {**result, "published": True, "reevaluation": dict(previous) if previous else None}
+
         def disposition():
             record = con.execute("SELECT disposition,note FROM triage_log WHERE run_id=?", (str(rid),)).fetchone()
             return tuple(record) if record else None
@@ -416,7 +460,7 @@ def submit_final(rid: UUID, body: FinalAnswer):
         original = current()
         result = already_saved(original)
         if result:
-            return result
+            return confirmed_response(result)
         if original and original["run_id"] != str(rid) and json.loads(original["example"]).get("authority") == "human":
             raise HTTPException(409, "같은 질문과 주문 상태에 확정한 정답이 있습니다. 해당 원본 사례에서 수정해 주세요.")
         prior = original["example"] if original else None
@@ -441,17 +485,28 @@ def submit_final(rid: UUID, body: FinalAnswer):
             raise HTTPException(502, "GPT API에 연결하지 못해 정답을 변환하지 못했습니다.") from exc
         except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
             raise HTTPException(502, "입력한 정답을 키오스크 동작으로 검증하지 못했습니다. 정답은 저장되지 않았습니다.") from exc
+        reevaluation = None
+        if verify:
+            candidate = {**correction, "authority": "human", "guidance": feedback}
+            reevaluation = execute_case(Execution(id=uuid4(), kind=OPEN_KIND, parent=rid),
+                                        parent_answer=candidate, human_trial=True)
+            if reevaluation["status"] != "통과":
+                return {"published": False, "reevaluation": reevaluation}
         with con:
             con.execute("BEGIN IMMEDIATE")
             latest = current()
             result = already_saved(latest)
             if result:
-                return result
+                return confirmed_response(result)
             if (latest["example"] if latest else None) != prior or original_state != disposition():
                 raise HTTPException(409, "처리 중 정답이 변경되었습니다. 새로 고친 뒤 다시 저장해 주세요.")
             saved = save_approval(con, rid, Approval(kind=row["kind"], feedback=feedback), correction=correction)
             record_decision(con, rid, "사용자 승인", feedback)
-            return {**saved, "example": json.loads(current()["example"])}
+            response = {**saved, "example": json.loads(current()["example"])}
+            if verify:
+                con.execute("UPDATE triage_log SET disposition='사용자 승인' WHERE run_id=?", (reevaluation["id"],))
+                return {**response, "published": True, "reevaluation": reevaluation}
+            return response
 
 
 @router.post("/{rid}/approve")
@@ -496,7 +551,7 @@ def save_approval(con, rid, body, automatic=False, bulk=False, correction=None):
     if detail.get("generation"):
         sample["guidance"] = body.feedback or detail.get("reason","")
     if correction is not None:
-        sample.update(correction, authority="human")
+        sample.update(correction, authority="automatic" if automatic else "human")
         # The original scenario is an evaluator's hypothesis, not the supervisor's target.
         sample.pop("case")
     key = normalize(row["text"]) + "|" + encode(detail["before"])
@@ -504,7 +559,7 @@ def save_approval(con, rid, body, automatic=False, bulk=False, correction=None):
     if automatic and prev:
         existing = json.loads(prev["example"])
         if existing["expected"] != sample["expected"] or (
-                existing.get("authority") != "human" and existing.get("case") != sample.get("case")
+                existing.get("authority") not in {"human", "automatic"} and existing.get("case") != sample.get("case")
         ):
             raise HTTPException(409,"기존 승인 정답과 새 자동 판정이 다릅니다.")
         return {"model_id":prev["model_id"], "route":"기존 승인 유지"}
@@ -513,6 +568,8 @@ def save_approval(con, rid, body, automatic=False, bulk=False, correction=None):
     if prev and prev["example"] == encode(sample) and prev["run_id"] == str(rid):
         return {"model_id":prev["model_id"]}
     # A rerun is another observation of the same training example.
+    con.execute("""DELETE FROM pending_model_updates WHERE run_id IN
+        (SELECT run_id FROM run_approvals WHERE sample_key=? OR run_id=?)""", (key, str(rid)))
     con.execute("DELETE FROM run_approvals WHERE sample_key=? OR run_id=?", (key,str(rid)))
     if spec["intent"]:
         prefix = normalize(row["text"])

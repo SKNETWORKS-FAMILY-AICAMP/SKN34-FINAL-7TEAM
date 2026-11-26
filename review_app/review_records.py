@@ -16,21 +16,23 @@ CASE_COMPLETED = """(r.status IN ('실패','검토','오류') AND EXISTS (
         SELECT r.id,r.parent
         UNION ALL
         SELECT original.id,original.parent FROM kiosk_runs original JOIN ancestors ON original.id=ancestors.parent
-    ), attempts(id,status) AS (
-        SELECT root.id,root.status FROM kiosk_runs root
+    ), attempts(id,status,detail) AS (
+        SELECT root.id,root.status,root.detail FROM kiosk_runs root
         JOIN ancestors ON root.id=ancestors.id WHERE ancestors.parent IS NULL
         UNION ALL
-        SELECT child.id,child.status FROM kiosk_runs child JOIN attempts ON child.parent=attempts.id
+        SELECT child.id,child.status,child.detail FROM kiosk_runs child JOIN attempts ON child.parent=attempts.id
     )
     SELECT 1 FROM attempts
     LEFT JOIN triage_log decision ON decision.run_id=attempts.id
     LEFT JOIN run_approvals approval ON approval.run_id=attempts.id
-    WHERE attempts.status='통과'
+    WHERE (attempts.status='통과' AND (
+        json_extract(attempts.detail, '$.trial_kind') IS NULL
+        OR decision.disposition IN ('자동 승인','기존 승인 유지','사용자 승인')))
        OR decision.disposition IN ('사용자 승인','학습 제외','평가 완료')
        OR (decision.disposition IS NULL AND approval.run_id IS NOT NULL)
        OR json_extract(approval.example, '$.authority')='human'
 ))"""
-PENDING = f"(r.status IN ('실패','검토','오류') AND NOT {HUMAN} AND NOT {CASE_COMPLETED})"
+PENDING = f"(r.status IN ('실패','검토','오류') AND NOT {HUMAN} AND NOT {CASE_COMPLETED} AND json_extract(r.detail, '$.trial_kind') IS NULL)"
 HISTORY = f"(r.status='통과' OR {HUMAN} OR {CASE_COMPLETED})"
 EVENT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS supervisor_reviews(
