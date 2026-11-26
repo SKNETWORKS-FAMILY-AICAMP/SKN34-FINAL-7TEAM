@@ -80,7 +80,7 @@ function showDetail() {
   question.append(node('blockquote',r.text));
   block(question,'주문 상황',d.title??data.cases[r.kind]?.title);
   const action=agentCard(root,'action-stage','행동 에이전트',timing(times.action));
-  block(action,'실행한 행동',(d.actions??[]).map(a=>describeAction(a,names)).join(' → ')||'실행 기록 없음');
+  block(action,'실행한 행동',(d.actions??[]).map(a=>describeAction(a,names)).join(' → ')||(d.source==='openai' && d.message?'안내만 하였습니다.':'실행 기록 없음'));
   block(action,'손님에게 한 말',d.message);
   if(d.before) block(action,'주문 전',state(d.before,names));
   if(d.after) block(action,'주문 후',state(d.after,names));

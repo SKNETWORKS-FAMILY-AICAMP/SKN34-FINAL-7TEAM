@@ -146,9 +146,8 @@ class FeedbackTest(unittest.TestCase):
                         (text, review.encode(detail), str(self.rid)))
 
         def recommendation(payload, name):
-            candidate = next(item for item in payload["caffeine_free_menus"] if item["name"] == name)
-            return {"actions":[{"type":"recommend_information","first_menu_id":candidate["menu_id"],"second_menu_id":None}],
-                    "customer_reply":None}
+            candidate = next(item for item in payload["public_facts"]["caffeine_free_menus"] if item["name"] == name)
+            return {"actions":[], "customer_reply":f'카페인 0mg인 {candidate["name"]}가 있어요.'}
 
         def interpreter(run_id, role, instructions, payload, fields, **kwargs):
             self.assertIn("스무디", payload["감독 의견"])
@@ -166,7 +165,7 @@ class FeedbackTest(unittest.TestCase):
             original = planner.assistant_turn(turn)
             saved = review.submit_final(self.rid, review.FinalAnswer(feedback="아이가 마실 거니 카페인 0mg인 스무디를 추천하세요."))
             updated = planner.assistant_turn(turn)
-        self.assertIn("무카페인 오르조라떼", original["actions"][0]["text"])
+        self.assertIn("무카페인 오르조라떼", original["customer_reply"])
         self.assertIn("블루베리요거트스무디", saved["example"]["reply"])
         self.assertEqual(saved["example"]["authority"], "human")
         outcome = review.replay(self.items, [], fresh_text, updated)
@@ -174,9 +173,8 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual(outcome["after"], fresh["before"])
 
     def test_previous_screen_help_saves_guidance_without_changing_cart(self):
-        self.assertIn("메뉴로 돌아가기", planner.previous_screen_reply({"phase":"review","cart":[]}))
-        self.assertIn("취소", planner.previous_screen_reply({"phase":"options","cart":[]}))
-        answer = {"actions":[{"type":"explain_control","control_id":"start_home"}],"customer_reply":None}
+        control = next(control for control in self.prepared["turn"]["state"]["controls"] if control["id"] == "start_home")
+        answer = {"actions":[], "customer_reply":f'‘{control["label"]}’ 버튼이에요. {control["description"]}'}
         response = {"plan":answer,"label":"화면_조작","clarification":""}
         with patch.object(review,"agent",return_value=response), patch.object(planner,"decide_order",return_value=answer):
             saved = review.submit_final(self.rid,review.FinalAnswer(feedback="이전 화면으로 가는 버튼을 안내하세요."))
@@ -197,9 +195,7 @@ class FeedbackTest(unittest.TestCase):
                     "quantity": 1} for name in names]
         prepared = review.replay(self.items, initial, text)
         before = prepared["before"]
-        cart = prepared["turn"]["state"]["cart"]
-        plan = {"actions": [{"type": "read_cart", "line_ids": [line["line_id"] for line in cart[:2]]}],
-                "customer_reply": None}
+        plan = {"actions": [], "customer_reply": "아이스 디카페인 아메리카노 1잔, 아이스 카페라떼 1잔 담겨 있어요."}
         with closing(review.db()) as con, con:
             con.execute("UPDATE kiosk_runs SET kind='customer',text=?,detail=? WHERE id=?",
                         (text, review.encode({"before": before, "initial": initial, "expected": before,
@@ -227,16 +223,19 @@ class FeedbackTest(unittest.TestCase):
         with closing(review.db()) as con, con:
             con.execute("UPDATE kiosk_runs SET kind='customer',text=?,detail=? WHERE id=?",
                         (text, review.encode(detail), str(self.rid)))
-        reply = {"plan":{"actions":[{"type":"answer_information"}],"customer_reply":None},
+        reply = {"plan":{"actions":[],"customer_reply":None},
                  "label":"기타","clarification":""}
         feedback = review.FinalAnswer(feedback="등록 메뉴의 따뜻한 버전과 차가운 버전을 안내하세요.")
         from fastapi import HTTPException
         with patch.object(review,"agent",return_value=reply), self.assertRaises(HTTPException):
             review.submit_final(self.rid,feedback)
         self.assertEqual(read_approved(),[])
-        item = next(item for item in self.items if item["name"]=="유자차" and item["temperature"]=="HOT")
-        reply["plan"]["actions"] = [{"type":"menu_details","field":"temperature","menu_id":item["id"]}]
-        with patch.object(review,"agent",return_value=reply):
+        def answer_temperature(run_id, role, instructions, payload, fields, **kwargs):
+            temperatures = {menu["temperature"] for menu in payload["public_facts"]["matched_menus"] if menu["name"] == "유자차"}
+            self.assertTrue({"HOT", "ICE"} <= temperatures)
+            return {**reply, "plan": {"actions": [], "customer_reply": "유자차는 따뜻하게도, 차갑게도 주문할 수 있어요."}}
+
+        with patch.object(review, "agent", side_effect=answer_temperature):
             saved = review.submit_final(self.rid,feedback)["example"]
         self.assertIn("따뜻하게도, 차갑게도",saved["reply"])
         self.assertEqual(saved["expected"],before)
@@ -265,7 +264,7 @@ class FeedbackTest(unittest.TestCase):
                 review.submit_final(self.rid, review.FinalAnswer(feedback="다시 바꿔 주세요."))
             self.assertEqual(error.exception.status_code,status)
             self.assertEqual(read_approved(),[])
-        staff = {"plan":{"customer_reply":"포크는 카운터 직원에게 요청해 주세요.","actions":[{"type":"staff_request"}]},
+        staff = {"plan":{"customer_reply":"포크는 카운터 직원에게 요청해 주세요.","actions":[]},
                  "clarification":"","label":"기타"}
         with patch.object(review,"agent",return_value=staff) as interpreter:
             result = review.submit_final(self.rid, review.FinalAnswer(feedback="장바구니는 그대로 두고 포크는 직원에게 요청하도록 안내하세요."))

@@ -176,7 +176,10 @@ function pendingOrder(action, index) {
 export function prepareOrderDecision({ decision, state, items }) {
   const index = new Map(items.map((item) => [item.id, item]));
   const categories = new Set(['전체', ...items.flatMap((item) => item.categories)]);
-  assertOrder(decision && Array.isArray(decision.actions) && decision.actions.length > 0 && decision.actions.length <= 6);
+  assertOrder(decision && Array.isArray(decision.actions) && decision.actions.length <= 6);
+  if (decision.actions.length === 0) {
+    return { next: state, message: boundedText(decision.customer_reply, 280) };
+  }
   const next = { ...state };
   const receipts = [];
   let message = '';
