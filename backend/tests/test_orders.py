@@ -61,6 +61,21 @@ class OrderApiTests(unittest.TestCase):
         self.assertEqual(second.json(), result)
         self.assertEqual(self.count(), 1)
 
+    def test_completed_orders_assign_sequential_numbers_and_reuse_retries(self):
+        endpoint = "/api/orders/complete"
+        first = self.client.post(endpoint, json=self.order)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()["order_number"], "001")
+        self.assertEqual(first.json()["payment_status"], "simulated")
+        changed = {**self.order, "request_id": str(uuid4()), "payment_method": "kakaopay"}
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            responses = list(pool.map(lambda _: self.client.post(endpoint, json=changed), range(3)))
+        self.assertTrue(all(response.status_code == 200 for response in responses))
+        self.assertEqual({response.json()["order_number"] for response in responses}, {"002"})
+        self.assertEqual(self.client.post(endpoint, json=self.order).json(), first.json())
+        self.assertEqual(self.count(), 2)
+
     def test_changed_retry_is_rejected(self):
         self.assertEqual(self.client.post("/api/orders", json=self.order).status_code, 200)
         changed = {**self.order, "dining": "매장 이용"}

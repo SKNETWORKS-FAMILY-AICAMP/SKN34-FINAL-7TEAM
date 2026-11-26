@@ -68,6 +68,18 @@
 .ck-done-mark { display: grid; place-items: center; width: 76px; height: 76px; margin: 12px auto 20px; border-radius: 50%; background: #e3f0e5; color: #365744; font-size: 44px; font-weight: 800; }
 .ck-done-text { text-align: center; font-size: 25px; font-weight: 800; }
 .ck-done-text + .ck-help { margin: 12px 0 0; text-align: center; }
+.ck-payment-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ck-payment-grid .ck-payment-card { grid-column: 1 / -1; }
+.ck-payment-method { min-height: 74px; font-size: 19px; }
+.ck-payment-grid .ck-payment-card { min-height: 70px; font-size: 22px; }
+.ck-receipt { text-align: center; padding-block: 28px; }
+.ck-receipt-label { color: #354b3d; font-size: 22px; font-weight: 800; }
+.ck-receipt-number { display: block; margin: 4px 0 24px; color: #294d3b; font-size: clamp(64px, 13vw, 96px); line-height: 1; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.ck-receipt > .ck-summary { max-width: 420px; margin-inline: auto; }
+@media (max-width: 480px) {
+  .ck-payment-grid { gap: 7px; }
+  .ck-payment-method { min-height: 64px; padding-inline: 3px; font-size: 16px; }
+}
 .ck-dialog :focus-visible { outline: 3px solid #c16c35; outline-offset: 3px; }
 @media (max-width: 480px) {
   .ck-overlay { padding: 8px; }

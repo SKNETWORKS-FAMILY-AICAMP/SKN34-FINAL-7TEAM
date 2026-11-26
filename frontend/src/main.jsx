@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef,
 import { createRoot } from 'react-dom/client';
 import MenuKiosk from './MenuKiosk';
 import CheckoutFlow from './CheckoutFlow';
+import { clearOrderReceipt, completeCheckout, readOrderReceipt } from './payment';
 import { addCartItem, cartLineId, categoryFromSpeech, interpretVoiceOrder, preferredKoreanVoice } from './voiceOrder';
 import { observeApproach } from './approachCamera';
 import { EMPTY_CHECKOUT, EMPTY_OPTIONS, checkoutGuide, getOrderDecision, makeOrderTurn, prepareOrderDecision } from './orderAssistant';
@@ -90,6 +91,11 @@ function App() {
   const [dining, setDining] = useState(null);
   const [checkout, setCheckout] = useState(false);
   const [checkoutState, setCheckoutState] = useState(EMPTY_CHECKOUT);
+  const [receipt, setReceipt] = useState(readOrderReceipt);
+  const [submitting, setSubmitting] = useState(false);
+  const [paymentError, setPaymentError] = useState('');
+  const paymentBusy = useRef(false);
+  const paymentAttempt = useRef(null);
   const [confirmHome, setConfirmHome] = useState(false);
   const [largeText, setLargeText] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -415,9 +421,37 @@ function App() {
     applyKioskDecision({ actions: [{ type:'press_control', control_id }] }, currentKioskState());
   };
 
+  const submitPayment = async () => {
+    if (paymentBusy.current || receipt || checkoutState.step !== 'confirm') return;
+    paymentBusy.current = true;
+    setSubmitting(true);
+    setPaymentError('');
+    stopAutomaticSession();
+    cancelAssistantRequest();
+    cancelRecognition();
+    try {
+      const completedOrder = await completeCheckout({ cart, dining, checkoutState }, paymentAttempt);
+      setReceipt(completedOrder);
+      voiceReply('결제가 완료됐어요. 주문번호는 ' + completedOrder.order_number.split('').join(' ') + '번이에요.');
+    } catch (error) {
+      setPaymentError(error instanceof TypeError ? '주문을 저장하지 못했어요. 결제하기를 다시 눌러 주세요.' : error.message);
+    } finally {
+      paymentBusy.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const finishPayment = () => {
+    clearOrderReceipt();
+    paymentAttempt.current = null;
+    setReceipt(null);
+    setPaymentError('');
+    resetAndGoHome();
+  };
+
   const handleAssistantTurn = async (input) => {
     const transcript = input.trim().slice(0, 500);
-    if (!transcript || assistantRequest.current) return;
+    if (!transcript || assistantRequest.current || paymentBusy.current || receipt) return;
     if (loadState !== 'ready') {
       orderByVoice(transcript);
       return;
@@ -450,7 +484,7 @@ function App() {
   };
 
   const startRecognition = ({ resume = false } = {}) => {
-    if (recognitionRef.current || assistantRequest.current || !Recognition) return;
+    if (recognitionRef.current || assistantRequest.current || paymentBusy.current || receipt || !Recognition) return;
     cancelSpeech();
     if (!resume) {
       setHeard('');
@@ -510,7 +544,7 @@ function App() {
     }
   };
   const startAutomaticGreeting = useEffectEvent(() => {
-    if (screen !== 'home' || checkout || confirmHome || cart.length || loadState !== 'ready' || automaticSession.current) return;
+    if (screen !== 'home' || checkout || receipt || confirmHome || cart.length || loadState !== 'ready' || automaticSession.current) return;
     setHeard('');
     automaticSession.current = true;
     voiceReply(VOICE_GREETING, true);
@@ -519,7 +553,7 @@ function App() {
     if (automaticSession.current) startRecognition({ resume: true });
   });
   useEffect(() => {
-    if (screen !== 'home' || loadState !== 'ready' || checkout || confirmHome) return;
+    if (screen !== 'home' || checkout || receipt || confirmHome || cart.length || loadState !== 'ready' || automaticSession.current) return;
     if (cameraEnabled) {
       return observeApproach(startAutomaticGreeting, () => {
         greetedOnLoad.current = true;
@@ -531,7 +565,7 @@ function App() {
       greetedOnLoad.current = true;
       startAutomaticGreeting();
     }
-  }, [screen, loadState, checkout, confirmHome, cameraEnabled]);
+  }, [screen, loadState, checkout, receipt, confirmHome, cameraEnabled]);
   useEffect(() => {
     if (voicePhase === 'queued') listenAfterReply();
   }, [voicePhase]);
@@ -654,8 +688,9 @@ function App() {
       onClear={clearCart} cancelRecognition={cancelRecognition} optionDraft={optionDraft} setOptionDraft={setOptionDraft}/>}
     {confirmHome && <ResetOrderDialog onCancel={() => pressScreenControl('keep_order')} onConfirm={() => pressScreenControl('reset_order')} guide={guide}/>}
     <div className="speech-status" role="status">{audioStatus}</div>
-    {checkout && <CheckoutFlow cart={cart} dining={dining} checkoutState={checkoutState} setCheckoutState={setCheckoutState} onDiningChange={chooseCheckoutDining}
-      onClose={closeCheckout} onControl={pressScreenControl} onStepGuide={(message) => { setHeard(''); voiceReply(message, true); }} guide={guide}/>}
+    {(checkout || receipt) && <CheckoutFlow cart={cart} dining={dining} checkoutState={checkoutState} setCheckoutState={setCheckoutState} onDiningChange={chooseCheckoutDining}
+      onClose={closeCheckout} onControl={pressScreenControl} onPay={submitPayment} onFinish={finishPayment}
+      receipt={receipt} submitting={submitting} paymentError={paymentError} guide={guide}/>}
   </div>;
 }
 

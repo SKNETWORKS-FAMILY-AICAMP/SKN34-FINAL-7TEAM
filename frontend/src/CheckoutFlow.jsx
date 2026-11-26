@@ -1,9 +1,10 @@
 import React, { useEffect, useEffectEvent, useRef } from 'react';
 import { canAdvanceCheckout, CONTROL_LABELS, SUPPLIES } from './orderAssistant';
+import { PAYMENT_OPTIONS, paymentLabel } from './payment';
 import './styles/checkout.css';
 
 const PRICE = (value) => Number.isFinite(value) ? `${value.toLocaleString('ko-KR')}원` : '가격 미확인';
-const LABELS = { review: '주문을 확인해 주세요', supplies: '필요한 일회용품을 골라 주세요', payment: '할인과 결제 방법을 골라 주세요', confirm: '결제 내용을 확인해 주세요' };
+const LABELS = { review: '주문을 확인해 주세요', supplies: '필요한 일회용품을 골라 주세요', payment: '결제 방법을 골라 주세요', confirm: '결제 내용을 확인해 주세요' };
 const STEPS = [['review', '주문 확인'], ['supplies', '일회용품'], ['payment', '결제 방법'], ['confirm', '최종 확인']];
 const supplyName = (key) => SUPPLIES.find(([value]) => value === key)?.[1] || key;
 const optionText = (option) => {
@@ -24,24 +25,22 @@ function OrderRows({ cart }) {
   })}</div>;
 }
 
-export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, onControl, onStepGuide, guide, checkoutState, setCheckoutState }) {
+export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, onControl, onPay, onFinish, guide, checkoutState, setCheckoutState, receipt, submitting, paymentError }) {
   const { step, supplies, payment } = checkoutState;
+  const completed = Boolean(receipt);
   const dialogRef = useRef(null);
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   const allPriced = cart.length > 0 && cart.every((item) => Number.isFinite(item.price));
   const total = allPriced ? PRICE(cart.reduce((sum, item) => sum + item.price * item.quantity, 0)) : '총액 미확인';
   const content = useRef(null);
-  const close = useEffectEvent(onClose);
-
-  const choosePayment = (method) => {
-    setCheckoutState((previous) => ({ ...previous, payment: method }));
-    onStepGuide(method + '를 골랐어요. 결제 예정 금액을 보고 다음을 눌러 주세요.');
-  };
+  const close = useEffectEvent(() => {
+    if (!submitting && !completed) onClose();
+  });
 
   useEffect(() => {
     dialogRef.current?.focus();
     content.current?.scrollTo({ top: 0 });
-  }, [step]);
+  }, [step, completed]);
   useEffect(() => {
     const handleKey = (event) => {
       if (event.key === 'Escape') { event.preventDefault(); close(); return; }
@@ -65,8 +64,23 @@ export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, on
   });
 
   return <div className="ck-overlay">
-    <section className="ck-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="ck-title" tabIndex="-1">
-      <header className="ck-header"><div><span className="ck-eyebrow">CAIFE 주문</span><h2 id="ck-title">{LABELS[step]}</h2></div><button type="button" className="ck-close" aria-label={CONTROL_LABELS.close_checkout} onClick={() => onControl('close_checkout')}>×</button></header>
+    <section className="ck-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="ck-title" aria-busy={submitting} tabIndex="-1">
+      <header className="ck-header">
+        <div><span className="ck-eyebrow">CAIFE 주문</span><h2 id="ck-title">{completed ? '결제가 완료됐어요' : LABELS[step]}</h2></div>
+        {!completed && <button type="button" className="ck-close" disabled={submitting} aria-label={CONTROL_LABELS.close_checkout} onClick={() => onControl('close_checkout')}>×</button>}
+      </header>
+      {completed ? <>
+        <div className="ck-content ck-receipt" ref={content}>
+          <div className="ck-done-mark" aria-hidden="true">✓</div>
+          <div className="ck-receipt-label">주문번호</div>
+          <strong className="ck-receipt-number">{receipt.order_number}</strong>
+          <div className="ck-summary">
+            <p><span>결제 방법</span><strong>{paymentLabel(receipt.payment_method)}</strong></p>
+            <p><span>결제 금액</span><strong>{PRICE(receipt.total)}</strong></p>
+          </div>
+        </div>
+        <footer className="ck-footer"><div className="ck-actions"><button className="ck-primary" onClick={onFinish}>처음으로</button></div></footer>
+      </> : <>
       <ol className="ck-progress" aria-label="주문 진행 단계">{STEPS.map(([key, label], index) => <li key={key} className={step === key ? 'current' : ''} aria-current={step === key ? 'step' : undefined}><span>{index + 1}</span>{label}</li>)}</ol>
       <div className="ck-content" ref={content}>
         {step === 'review' && <>
@@ -80,22 +94,26 @@ export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, on
           <div className="ck-check-list">{SUPPLIES.map(([key, label]) => <label key={key} className="ck-check"><input type="checkbox" checked={supplies.includes(key)} onChange={() => toggleSupply(key)}/><span>{label}</span></label>)}</div>
         </>}
         {step === 'payment' && <>
-          <p className="ck-help">할인과 결제 방법을 확인해 주세요.</p>
-          <h3 className="ck-section-title"><span className="ck-step-badge">1</span> 할인 방법</h3>
-          <div className="ck-choice-grid"><button className="ck-select selected" aria-pressed="true">할인 없음</button><button className="ck-select ck-unavailable" disabled>할인 적용 <small>연결 준비 중</small></button></div>
-          <h3 className="ck-section-title"><span className="ck-step-badge">2</span> 결제 방법 <span>하나를 선택해 주세요</span></h3>
-          <div className="ck-choice-grid"><button className={`ck-select${payment === '카드' ? ' selected' : ''}`} aria-pressed={payment === '카드'} onClick={() => choosePayment('카드')}>카드 결제</button><button className={`ck-select${payment === '간편결제' ? ' selected' : ''}`} aria-pressed={payment === '간편결제'} onClick={() => choosePayment('간편결제')}>간편결제</button></div>
+          <div className="ck-payment-grid" role="group" aria-label="결제 방법">
+            {PAYMENT_OPTIONS.map(({ id, label }) => (
+              <button key={id} type="button"
+                className={'ck-select ck-payment-method' + (id === 'card' ? ' ck-payment-card' : '') + (payment === id ? ' selected' : '')}
+                aria-pressed={payment === id} onClick={() => onControl('pay_' + id)}>
+                {label}
+              </button>
+            ))}
+          </div>
           <div className="ck-total"><span>결제 예정 금액</span><strong>{total}</strong></div>
         </>}
         {step === 'confirm' && <>
           <p className="ck-help">선택한 메뉴와 결제 방법을 확인해 주세요.</p>
           <OrderRows cart={cart}/>
-          <div className="ck-summary ck-final-summary"><p><span>이용 방법</span><strong>{dining}</strong></p><p><span>일회용품</span><strong>{supplies.length ? supplies.map(supplyName).join(', ') : '선택 안 함'}</strong></p><p><span>할인</span><strong>할인 없음</strong></p><p><span>결제 방법</span><strong>{payment}</strong></p><p><span>총 {count}개</span><strong>{total}</strong></p></div>
-          <p className="ck-notice">결제 서비스가 연결되면 선택한 방법으로 결제를 진행합니다.</p>
+          <div className="ck-summary ck-final-summary"><p><span>이용 방법</span><strong>{dining}</strong></p><p><span>일회용품</span><strong>{supplies.length ? supplies.map(supplyName).join(', ') : '선택 안 함'}</strong></p><p><span>결제 방법</span><strong>{paymentLabel(payment)}</strong></p><p><span>총 {count}개</span><strong>{total}</strong></p></div>
+          {paymentError && <p className="ck-error" role="alert">{paymentError}</p>}
         </>}
       </div>
       <footer className="ck-footer">
-        {guide}
+        {!submitting && guide}
         {step === 'review' && <div className="ck-actions">
           <button className="ck-secondary" onClick={() => onControl('return_to_menu')}>{CONTROL_LABELS.return_to_menu}</button>
           {dining && <>
@@ -114,12 +132,13 @@ export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, on
         </div>}
         {step === 'confirm' && <>
           <div className="ck-actions">
-            <button className="ck-secondary" onClick={() => onControl('checkout_back')}>{CONTROL_LABELS.checkout_back}</button>
-            <button className="ck-primary" disabled aria-describedby="ck-payment-status">결제하기</button>
+            <button className="ck-secondary" disabled={submitting} onClick={() => onControl('checkout_back')}>{CONTROL_LABELS.checkout_back}</button>
+            <button className="ck-primary" disabled={submitting} onClick={onPay}>{submitting ? '결제 처리 중…' : '결제하기'}</button>
           </div>
-          <p className="ck-payment-status" id="ck-payment-status">결제 서비스 연결 준비 중</p>
+
         </>}
       </footer>
+      </>}
     </section>
   </div>;
 }

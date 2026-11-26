@@ -1,10 +1,11 @@
 import { addCartItem, cartLineId } from './voiceOrder.js';
+import { PAYMENT_OPTIONS, paymentLabel } from './payment.js';
 
 export const EMPTY_OPTIONS = { quantity: 1, choices: {} };
 export const EMPTY_CHECKOUT = { step: 'review', supplies: [], payment: null };
 export const CHECKOUT_STEPS = ['review', 'supplies', 'payment', 'confirm'];
 export const SUPPLIES = [['straw', '빨대 / 스틱'], ['bag', '캐리어 / 봉투'], ['self', '직접 가져갈게요']];
-export const PAYMENT_METHODS = ['카드', '간편결제'];
+
 const DINING = ['매장 이용', '포장'];
 const PENDING_FIELDS = ['menu', 'temperature', 'quantity', 'option', 'dining', 'supplies', 'payment', 'cart_line'];
 
@@ -23,14 +24,14 @@ const compact = (value) => value.normalize('NFC').replace(/\s/g, '');
 export function canAdvanceCheckout({ step, payment, cart, dining }) {
   return cart.length > 0 && (step === 'review' && Boolean(dining)
     || step === 'supplies'
-    || step === 'payment' && PAYMENT_METHODS.includes(payment) && cart.every((item) => Number.isFinite(item.price)));
+    || step === 'payment' && Boolean(paymentLabel(payment)) && cart.every((item) => Number.isFinite(item.price)));
 }
 
 export function checkoutGuide(step, dining) {
   return {
     review: dining ? '주문 내역과 금액을 확인해 주세요.' : '주문 내역을 확인하고 매장이나 포장을 골라 주세요.',
     supplies: '필요한 일회용품을 골라 주세요. 없으면 필요 없어요를 눌러 주세요.',
-    payment: '카드나 간편결제 중 하나를 골라 주세요.',
+    payment: '화면에서 원하시는 결제 방법을 골라 주세요.',
     confirm: '메뉴, 금액, 결제 방법을 마지막으로 확인해 주세요.',
   }[step];
 }
@@ -39,7 +40,7 @@ export const CONTROL_LABELS = {
   start_home:'처음으로', review_order:'주문 확인하기', cancel_options:'취소',
   return_to_menu:'메뉴로 돌아가기', checkout_back:'이전', continue_checkout:'다음',
   skip_supplies:'필요 없어요', complete_supplies:'선택 완료', dine_in:'매장에서 먹기',
-  take_out:'포장해서 가져가기', pay_card:'카드 결제', pay_simple:'간편결제',
+  take_out:'포장해서 가져가기',
   change_dining:'이용 방법 변경', keep_order:'계속 주문하기', reset_order:'지우고 처음으로',
   add_selected:'주문 목록에 담기', close_checkout:'주문 확인 닫기',
 };
@@ -94,8 +95,10 @@ function screenControls(state) {
     control('complete_supplies', '선택한 일회용품으로 결제 방법 선택에 넘어가요.', { type:'advance_checkout' }),
   ];
   if (phase === 'payment') return [close, back,
-    control('pay_card', '결제 방법을 카드로 선택해요.', { type:'set_payment', value:'카드' }),
-    control('pay_simple', '결제 방법을 간편결제로 선택해요.', { type:'set_payment', value:'간편결제' }),
+    ...PAYMENT_OPTIONS.map(({ id, label }) => ({
+      id: 'pay_' + id, label, description: label + ' 결제 방법을 선택해요.',
+      action: { type:'set_payment', value:id },
+    })),
     ...(canAdvanceCheckout({ ...state.checkoutState, cart:state.cart, dining:state.dining }) ? [advance] : []),
   ];
   return [close, back];
@@ -323,9 +326,9 @@ export function prepareOrderDecision({ decision, state, items }) {
         break;
       }
       case 'set_payment':
-        assertOrder(next.checkout && next.checkoutState.step === 'payment' && PAYMENT_METHODS.includes(action.value));
+        assertOrder(next.checkout && next.checkoutState.step === 'payment' && paymentLabel(action.value));
         next.checkoutState = { ...next.checkoutState, payment: action.value };
-        message = action.value + '로 골랐어요. 결제 예정 금액을 확인해 주세요.';
+        message = paymentLabel(action.value) + '로 골랐어요. 결제 예정 금액을 확인해 주세요.';
         break;
       case 'advance_checkout': {
         assertOrder(next.checkout && canAdvanceCheckout({ ...next.checkoutState, cart: next.cart, dining: next.dining }));

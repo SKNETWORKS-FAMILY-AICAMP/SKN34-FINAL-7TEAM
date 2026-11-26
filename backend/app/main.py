@@ -139,7 +139,7 @@ class OrderRequest(BaseModel):
     dining: Literal["매장 이용", "포장"]
     items: list[OrderItem] = Field(min_length=1, max_length=100)
     supplies: list[Literal["straw", "bag", "self"]] = Field(default_factory=list, max_length=3)
-    payment_method: Literal["card", "easy"]
+    payment_method: Literal["card", "easy", "naverpay", "kakaopay", "tosspay", "quick_transfer", "virtual_account", "mobile"]
     expected_total: StrictInt = Field(ge=0)
 
     @model_validator(mode="after")
@@ -162,6 +162,17 @@ def order_database_file() -> Path:
 @app.post("/api/orders")
 def create_order(order: OrderRequest) -> dict:
     """Persist a local unpaid order; this does not process payment or notify a store."""
+    return save_order(order, complete=False)
+
+
+@app.post("/api/orders/complete")
+def complete_order(order: OrderRequest) -> dict:
+    """Complete a local checkout without contacting a payment provider."""
+    return save_order(order, complete=True)
+
+
+def save_order(order: OrderRequest, *, complete: bool) -> dict:
+    payment_status = "simulated" if complete else "unpaid"
     payload = order.model_dump(mode="json")
     fingerprint = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     db_file = order_database_file()
@@ -181,7 +192,10 @@ def create_order(order: OrderRequest) -> dict:
             if existing:
                 if existing[0] != fingerprint:
                     raise HTTPException(status_code=409, detail="이미 사용한 주문 요청 번호입니다.")
-                return json.loads(existing[1])
+                result = json.loads(existing[1])
+                if result["payment_status"] != payment_status:
+                    raise HTTPException(status_code=409, detail="이미 사용한 주문 요청 번호입니다.")
+                return result
 
             menu_items = get_menus()["items"]
             by_id = {item["id"]: item for item in menu_items}
@@ -220,7 +234,15 @@ def create_order(order: OrderRequest) -> dict:
             result = {"order_id": str(uuid4()), "request_id": str(order.request_id),
                       "created_at": datetime.now(timezone.utc).isoformat(), "dining": order.dining,
                       "supplies": order.supplies, "payment_method": order.payment_method,
-                      "items": lines, "total": total, "status": "recorded", "payment_status": "unpaid"}
+                      "items": lines, "total": total, "status": "completed" if complete else "recorded",
+                      "payment_status": payment_status}
+            if complete:
+                connection.execute("""CREATE TABLE IF NOT EXISTS order_numbers (
+                    number INTEGER PRIMARY KEY AUTOINCREMENT,
+                    request_id TEXT NOT NULL UNIQUE
+                )""")
+                assigned = connection.execute("INSERT INTO order_numbers (request_id) VALUES (?)", (str(order.request_id),))
+                result["order_number"] = f"{assigned.lastrowid:03d}"
             connection.execute("INSERT INTO orders (request_id, payload, result) VALUES (?, ?, ?)",
                                (str(order.request_id), fingerprint, json.dumps(result, ensure_ascii=False)))
             return result
