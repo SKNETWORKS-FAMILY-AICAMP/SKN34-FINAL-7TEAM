@@ -36,6 +36,14 @@ class Job(BaseModel):
 def initialize():
     with closing(review.db()) as con, con:
         con.executescript(SCHEMA)
+        con.execute("""UPDATE kiosk_runs SET status='오류',
+            detail=json_set(detail,'$.error','리뷰 서비스가 재시작되어 실행 결과를 확인하지 못했습니다.')
+            WHERE status='진행 중'""")
+        con.execute("""UPDATE kiosk_runs AS original SET detail=json_set(detail,'$.followup.label','재실행 중단',
+            '$.followup.reason','저장된 피드백으로 재실행을 시작하기 전에 리뷰 서비스가 재시작되었습니다.')
+            WHERE json_extract(detail,'$.followup.label')='재실행 대기'
+            AND NOT EXISTS (SELECT 1 FROM kiosk_runs child WHERE child.parent=original.id
+                AND json_extract(child.detail,'$.trial_kind')='auto')""")
         # The shipped review container has a single worker. Unreceipted calls must
         # never be silently replayed or released after a process interruption.
         con.execute("""UPDATE auto_jobs SET state='중단 기록 확인',current_run=NULL WHERE
@@ -48,7 +56,7 @@ def latest():
         row = con.execute("""SELECT id,target,budget,state,spent,reserved,evaluated,duplicates,serial,current_run
                             FROM auto_jobs ORDER BY rowid DESC LIMIT 1""").fetchone()
     return {"job": dict(row) if row else None, "models": {role:review_model(role)
-            for role in ("question_generator","action_generator","supervisor")}}
+            for role in ("question_generator","action_generator","supervisor","final_evaluator")}}
 
 
 @router.post("")

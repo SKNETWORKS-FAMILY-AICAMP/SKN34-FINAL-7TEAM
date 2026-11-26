@@ -16,7 +16,7 @@ function options(select, value) {
 }
 const terms = {menu:'메뉴판',review:'주문 확인',temperature:'온도',cart:'장바구니',category:'카테고리',phase:'화면',pending:'추가 질문',dining:'이용 방식',
 read_cart:'주문 내역 안내',store_info:'매장 정보 안내',menu_details:'메뉴 정보 안내',answer_information:'메뉴 정보 조회',previous_screen_help:'이전 화면 버튼 안내',press_control:'버튼 누르기',explain_control:'버튼 안내',staff_request:'직원 문의 안내',off_topic:'카페 외 질문 안내',cannot_help:'요청 재확인',set_dining:'매장·포장 선택',request_cancel:'주문 취소 확인',add_items:'주문 추가',set_cart_quantity:'수량 변경',inform:'안내',ask:'재질문',show_category:'카테고리 열기',open_checkout:'주문 확인 열기',
-question_generator:'질문',action_generator:'행동',supervisor:'평가'};
+question_generator:'질문',action_generator:'행동',supervisor:'평가',final_evaluator:'최종평가'};
 function state(s,names) {
   if (!s) return '기록 없음';
   const cart=s.cart.map(r=>(names[r.id]??r.id)+' × '+r.quantity+(r.options?.length?' ('+r.options.map(o=>o==='shot_1'?'샷 1개 추가':o).join(', ')+')':'')).join(', ');
@@ -89,14 +89,18 @@ function showDetail() {
   block(judge,'판정 이유',d.reason||d.error);
   if(d.mismatch?.length) block(judge,'기대와 달랐던 항목',d.mismatch.map(k=>terms[k]??k).join(', '));
   const retry=r.auto_retry;
-  block(judge,'자동 교정 피드백',d.suggested_feedback??(d.trial_kind==='auto'?d.feedback:null));
+  const final=agentCard(root,'final-stage','최종평가 에이전트',times.final?timing(times.final):'');
+  const feedback=d.suggested_feedback??(d.trial_kind==='auto'?d.feedback:null);
+  block(final,'교정 피드백',feedback);
+  if(r.attention) block(final,r.attention.label,r.attention.reason||'감독자가 확인해 주세요.');
   if(retry){
-    block(judge,'자동 재평가', [retry.status,retry.disposition].filter(Boolean).join(' · '));
-    if(retry.actions) block(judge,'재실행 동작',retry.actions.map(a=>describeAction(a,retry.names??names)).join(' → ')||'안내만 하였습니다.');
-    block(judge,'재실행 응대',retry.message);
-    if(retry.after) block(judge,'재실행 후 주문',state(retry.after,retry.names??names));
-    block(judge,'재평가 근거',retry.reason??retry.error);
+    block(final,'자동 재평가', [retry.status,retry.disposition].filter(Boolean).join(' · '));
+    if(retry.actions && retry.after) block(final,'재실행 동작',retry.actions.map(a=>describeAction(a,retry.names??names)).join(' → ')||'안내만 하였습니다.');
+    block(final,'재실행 응대',retry.message);
+    if(retry.after) block(final,'재실행 후 주문',state(retry.after,retry.names??names));
+    block(final,'재평가 근거',retry.error??retry.note??retry.reason);
   }
+  if(!feedback&&!retry&&!r.attention)block(final,'처리 결과','교정 없이 종료되었습니다.');
   const approved=r.approved_example?JSON.parse(r.approved_example):null;
   if(['통과','실패','검토','오류'].includes(r.status)) {
     const supervisor=node('section',''); supervisor.className='supervisor';
@@ -162,7 +166,7 @@ function showDetail() {
   if(r.rerun_passed)field(dl,'후속 평가','같은 발화 재실행 통과');
   if(r.disposition)field(dl,'처리 결과',r.disposition);
   if(Object.values(times).some(t=>t.basis==='receipts'))field(dl,'시간 산정','약으로 표시한 시간은 실행 시작 시각과 단계별 응답 수신 시각의 차이입니다. 기존 기록의 정밀도는 1초입니다.');
-  field(dl,'질문·행동·평가 예상 비용',cost(receipts));
+  field(dl,'이 실행의 예상 비용',cost(receipts));
   if(finalReceipts.length)field(dl,'최종 평가 해석 비용',cost(finalReceipts)+' · '+finalReceipts.reduce((n,row)=>n+row.total,0).toLocaleString()+'토큰');
   if(retry)field(dl,'자동 재평가 비용',cost(data.usage.filter(row=>row.run_id===retry.id)));
   if(r.human_retry)field(dl,'내 수정안 재평가 비용',cost(data.usage.filter(row=>row.run_id===r.human_retry.id)));
@@ -189,7 +193,7 @@ function draw(){
   const list=data.runs;
   if(!list.some(r=>r.id===selected))selected=list[0]?.id;
   el('queue').replaceChildren(...list.map(r=>{
-    const status=r.human_reviewed?'내 평가 · '+r.status:r.rerun_passed?'재실행 통과':r.case_completed?'처리 이력 · '+r.status:r.status;
+    const status=r.attention?.label??(r.human_reviewed?'내 평가 · '+r.status:r.rerun_passed?'재실행 통과':r.case_completed?'처리 이력 · '+r.status:r.status);
     const b=node('button',status+' · '+(r.text||'발화 생성 전'));
     b.className='question'; b.setAttribute('aria-pressed',String(selected===r.id));
     const time=node('span','행동 응답 · '+timing(r.stage_times?.action));time.className='queue-time';b.append(time);

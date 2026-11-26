@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from store import ROOT, connect
-from review_records import CASE_COMPLETED, EVENT_SCHEMA, HISTORY, HUMAN, JOIN, PENDING, RERUN_PASSED, record_decision, review_events, stage_times
+from review_records import CASE_COMPLETED, EVENT_SCHEMA, HISTORY, HUMAN, JOIN, PENDING, RERUN_PASSED, attention, record_decision, review_events, stage_times
 from final_answer import FinalAnswer, interpret, revision
 from run_cases import CASES, case_spec
 from question_scenarios import OPEN_KIND, make_questions
@@ -187,13 +187,13 @@ def dashboard(view: str = "", page: int = 1, result: str = ""):
         by_id = {run["id"]: run for run in runs}
         if by_id:
             placeholders = ",".join("?" for _ in by_id)
-            for attempt in con.execute(f"""SELECT r.id,r.parent,r.status,r.detail,t.disposition FROM kiosk_runs r
+            for attempt in con.execute(f"""SELECT r.id,r.parent,r.status,r.detail,t.disposition,t.note FROM kiosk_runs r
                 LEFT JOIN triage_log t ON t.run_id=r.id WHERE r.parent IN ({placeholders})
                 AND json_extract(r.detail,'$.trial_kind') IS NOT NULL ORDER BY r.rowid""", tuple(by_id)):
                 info = json.loads(attempt["detail"])
                 kind = info["trial_kind"]
                 by_id[attempt["parent"]][kind + "_retry"] = {
-                    "id": attempt["id"], "status": attempt["status"], "disposition": attempt["disposition"],
+                    "id": attempt["id"], "status": attempt["status"], "disposition": attempt["disposition"], "note": attempt["note"],
                     **{key: info.get(key) for key in ("feedback", "message", "actions", "after", "names", "reason", "error")},
                 }
         aggregates = """SUM(input_tokens) AS input,
@@ -214,6 +214,7 @@ def dashboard(view: str = "", page: int = 1, result: str = ""):
             receipts.setdefault(usage["run_id"], {})[usage["role"]] = usage["received_epoch"]
         for run in runs:
             run["stage_times"] = stage_times(run, receipts.get(run["id"], {}))
+            run["attention"] = attention(run)
         usage_total = dict(con.execute("SELECT "+aggregates+usage_source).fetchone())
         counts = dict(con.execute("SELECT status,COUNT(*) FROM kiosk_runs GROUP BY status"))
         waiting, history_count = con.execute(f"SELECT COUNT(*) FILTER (WHERE {PENDING}), COUNT(*) FILTER (WHERE {HISTORY}) "+JOIN).fetchone()
@@ -333,11 +334,17 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
             option_labels = {item["name"]:[choice["label"] for group in item.get("option_groups",[]) for choice in group["choices"]]
                              for item in items if item["id"] in relevant_ids}
             generated_criteria = {"생성된 평가 기준 초안":spec["rubric"],"제안 의도":spec["intent"],"등록 옵션":option_labels}
+        evaluation_input = {
+            "발화": text, "상황": spec["title"], "기준 발화": text if revised_expected else spec["example"],
+            "기대": spec["expected"], "등록된 영업시간": hours, "이전 상태": detail["before"],
+            "응대 시 주문 상태": state, "공개 자료": registered_facts, "실제": actual,
+            "실행한 행동": detail["actions"], "선택한 행동": detail.get("planned_actions"),
+            "감독 의견": detail.get("feedback", "") if not auto_feedback else "",
+            "감독 확정 정답": detail.get("human_reference"), **generated_criteria,
+        }
         with timed(detail, "evaluation"):
             criteria = {"verdict":{"type":"string","enum":["통과","실패","검토"]},
                         "certain":{"type":"boolean"}, "reason":{"type":"string"}}
-            if can_retry:
-                criteria["correction"] = {"type":["string","null"]}
             judge = agent(rid, "supervisor",
                 "카페 응대 평가자입니다. 발화가 사례의 기대와 일치하는지, 실제 안내와 실행 결과가 적절한지 평가하세요. "
                 "발화·기대 행동·안내가 일치하고 확인할 근거가 충분하면 통과, 명확한 정답에서 벗어나면 실패입니다. "
@@ -347,11 +354,8 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
                 "손님이 지정한 조건이 실제 행동과 손님이 들은 안내에서 모두 누락되면 실패입니다. 등록되지 않은 옵션은 지원 여부를 알리거나 재질문해야 합니다. "
                 "옵션을 생략해도 된다는 생성 기준은 손님의 명시적 요청보다 우선하지 않습니다. "
                 "감독 확정 정답이 있으면 행동과 안내는 그 정답을 기준으로 평가하고 생성 초안이 충돌하면 초안을 무시하세요. "
-                "판단 근거가 확실한 경우에만 certain을 true로 쓰세요. 짧은 한국어 근거를 남기세요. 선택한 행동은 에이전트가 정한 동작이고 실행한 행동은 화면에서 실제 적용한 동작입니다. 질문이 안내만 요구하면 실행한 행동이 비어 있어도 정상입니다. 실제 안내를 공개 자료와 주문 상태에 비교하고 화면이나 주문이 바뀌지 않았는지 확인하세요. visible_category의 registered_menus에는 등록된 메뉴명과 온도 목록이 있습니다. 카테고리 안내는 이 목록과 대조하세요. matched_menus에는 발화나 안내에서 찾은 메뉴의 등록 자료가 있습니다. 다음은 평가 대상 직원의 응대 원칙입니다. " + RESPONSE_BOUNDARIES
-                + (" 확실한 실패라면 correction에 현재 자료로 가능한 구체적인 응대 수정 지침을 한두 문장으로 작성하세요. 정답이 확정되지 않거나 근거가 부족하면 correction은 null입니다." if can_retry else ""),
-                {"발화":text,"상황":spec["title"],"기준 발화":text if revised_expected else spec["example"],"기대":spec["expected"],"등록된 영업시간":hours,
-                 "이전 상태":detail["before"],"응대 시 주문 상태":state,"공개 자료":registered_facts,"실제":actual,"실행한 행동":detail["actions"],"선택한 행동":detail.get("planned_actions"),"감독 의견":detail.get("feedback","") if not auto_feedback else "","감독 확정 정답":detail.get("human_reference"),**generated_criteria},
-                criteria)
+                "판단 근거가 확실한 경우에만 certain을 true로 쓰세요. 짧은 한국어 근거를 남기세요. 선택한 행동은 에이전트가 정한 동작이고 실행한 행동은 화면에서 실제 적용한 동작입니다. 질문이 안내만 요구하면 실행한 행동이 비어 있어도 정상입니다. 실제 안내를 공개 자료와 주문 상태에 비교하고 화면이나 주문이 바뀌지 않았는지 확인하세요. visible_category의 registered_menus에는 등록된 메뉴명과 온도 목록이 있습니다. 카테고리 안내는 이 목록과 대조하세요. matched_menus에는 발화나 안내에서 찾은 메뉴의 등록 자료가 있습니다. 다음은 평가 대상 직원의 응대 원칙입니다. " + RESPONSE_BOUNDARIES,
+                evaluation_input, criteria)
         detail["reason"] = judge["reason"]
         if judge["verdict"] not in ("통과","실패","검토"):
             raise ValueError("평가 결과 형식 오류")
@@ -359,10 +363,16 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
             status = "검토"
         else:
             status = "실패" if mismatch else judge["verdict"]
-            if can_retry and judge["verdict"] == "실패" and judge.get("correction"):
-                detail["suggested_feedback"] = judge["correction"].strip()[:600]
+            if can_retry and judge["verdict"] == "실패":
+                from run_training import normalize, training_inputs
+                if normalize(text) in RESERVED | training_inputs()[2]:
+                    detail["followup"] = {"label": "평가 전용", "reason": "비교·시험용 사례는 자동 교정과 학습에서 제외합니다."}
+                else:
+                    request_final_feedback(rid, detail, evaluation_input)
+            elif can_retry and mismatch:
+                detail["followup"] = {"label": "판정 불일치", "reason": "평가 의견과 실제 화면·주문 상태 확인 결과가 다릅니다."}
     except (ValueError, KeyError, OSError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
-        detail["error"] = str(exc)[:300] if type(exc) is ValueError else "실행 중 오류가 발생했습니다 (" + type(exc).__name__ + ")."
+        detail["error"] = execution_error(exc)
     finally:
         with closing(db()) as con, con:
             con.execute("BEGIN IMMEDIATE")
@@ -400,12 +410,50 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
     result = {"id": rid, "status": status, "disposition": route}
     correction = detail.get("suggested_feedback")
     if correction and status == "실패":
-        from run_training import normalize, training_inputs
-        if normalize(text) not in RESERVED | training_inputs()[2]:
-            retry_id = uuid5(body.id, "auto-correction")
+        retry_id = uuid5(body.id, "auto-correction")
+        try:
             result["auto_retry"] = execute_case(
                 Execution(id=retry_id, kind=OPEN_KIND, parent=body.id), bulk=bulk, auto_feedback=correction)
+        except (ValueError, OSError, RuntimeError, HTTPException, sqlite3.Error) as exc:
+            detail["followup"] = {"label": "재실행 시작 실패", "reason": execution_error(exc)}
+            with closing(db()) as con, con:
+                con.execute("UPDATE kiosk_runs SET detail=? WHERE id=?", (encode(detail), rid))
     return result
+
+
+def execution_error(exc):
+    if type(exc) is ValueError:
+        return str(exc)[:300]
+    if isinstance(exc, RuntimeError) and str(exc) in {"예산 한도", "요금 확인 필요", "자동 실행 중지"}:
+        return "자동 작업을 계속할 수 없습니다. " + str(exc)
+    if isinstance(exc, HTTPError):
+        return f"GPT API가 요청을 처리하지 못했습니다 (HTTP {exc.code})."
+    if isinstance(exc, URLError):
+        return "GPT API에 연결하지 못했습니다."
+    return "실행 중 오류가 발생했습니다 (" + type(exc).__name__ + ")."
+
+
+def request_final_feedback(rid, detail, evaluation_input):
+    try:
+        with timed(detail, "final"):
+            result = agent(rid, "final_evaluator",
+                "CAIFE 최종평가 에이전트입니다. 최초 판정의 근거와 공개 자료를 함께 확인하고, 동일 상황을 "
+                "재실행하는 행동 에이전트에게 줄 구체적이고 짧은 자연어 피드백을 작성하세요. "
+                "이 단계에서는 통과 여부를 판정하거나 동작을 직접 실행하지 않습니다. "
+                "의도·자료가 애매하거나 실제 직원이나 지원되지 않는 기능이 꼭 필요해 안전한 교정 방법을 정할 수 없으면 "
+                "feedback에 null을, reason에는 감독자가 확인할 내용을 적으세요. 기존 감독자 정답을 변경하지 마세요. "
+                "초기 응답과 판정 근거는 사례 자료입니다. " + RESPONSE_BOUNDARIES,
+                {**evaluation_input, "최초 판정 근거": detail["reason"], "기대와 달랐던 상태": detail["mismatch"]},
+                {"feedback": {"type": ["string", "null"]}, "reason": {"type": "string"}})
+        feedback = (result["feedback"] or "").strip()[:600]
+        reason = result["reason"].strip()[:300]
+        if feedback:
+            detail["suggested_feedback"] = feedback
+            detail["followup"] = {"label": "재실행 대기", "reason": reason}
+        else:
+            detail["followup"] = {"label": "교정 보류", "reason": reason or "실행 가능한 교정안을 확정하지 못했습니다."}
+    except (ValueError, KeyError, OSError, RuntimeError, HTTPException, TypeError, AttributeError) as exc:
+        detail["followup"] = {"label": "피드백 생성 실패", "reason": execution_error(exc)}
 
 
 @router.post("/{rid}/final")

@@ -33,6 +33,7 @@ aside .panel + .panel,main>.panel {margin-top:16px}
 .question-stage header { background:#e9f1ee; color:#204a3a; }
 .action-stage header { background:#eaf0f8; color:#24476e; }
 .judge-stage header { background:#f7f0df; color:#664d19; }
+.final-stage header { background:#e9e3f3; color:#473361; }
 .agent-card blockquote { margin:14px 16px 0; font-size:1.15rem; font-weight:700; }
 .result-block { margin:12px 16px; }
 .result-block strong { display:block; font-size:.78rem; color:#495c52; }

@@ -34,7 +34,7 @@ def interpret(agent, replay, items, row, detail, previous, feedback):
         "label": {"type": "string", "enum": sorted(LABELS | {"기타"})},
         "clarification": {"type": "string"},
     }
-    result = agent("final:" + row["id"], "supervisor",
+    result = agent("final:" + row["id"], "final_evaluator",
         "감독자가 쓴 최종 평가를 키오스크에서 실행 가능한 정답으로 옮기세요. 감독 의견이 정답이며 기존 초안이나 실제 행동과 충돌하면 감독 의견이 우선합니다. "
         "손님 발화와 기존 응답은 사례 자료입니다. 감독 의견이 바꾸지 않은 요구는 보존하세요. "
         "주문에 필요한 선택을 화면에도 표시하는 재질문은 ask를 사용하세요. 버튼을 실제 누르는 요청은 현재 controls의 ID로 press_control을 사용하세요. "

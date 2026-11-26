@@ -19,7 +19,7 @@ _current_job = ContextVar("review_batch", default=None)
 
 
 def review_model(role):
-    if role == "supervisor":
+    if role in {"supervisor", "final_evaluator"}:
         return os.environ.get("CAIFE_JUDGE_MODEL") or DEFAULT_MODEL
     if role == "question_generator":
         return os.environ.get("CAIFE_QUESTION_MODEL") or DEFAULT_MODEL

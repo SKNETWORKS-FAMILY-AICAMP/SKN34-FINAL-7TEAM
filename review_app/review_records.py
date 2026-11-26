@@ -70,6 +70,30 @@ def review_events(con, runs):
                                    "feedback":row["triage_note"] or row["feedback"] or "", "recorded_at":None})
 
 
+def attention(run):
+    detail = run["detail"]
+    retry = run.get("auto_retry")
+    status = run["status"]
+    if run["case_completed"] or run["human_reviewed"]:
+        return None
+    if retry:
+        result = retry["status"]
+        if result == "진행 중":
+            return {"label": "자동 재실행 중", "reason": "같은 상태에서 교정안을 검증하고 있습니다."}
+        if result == "오류":
+            label = "재평가 오류" if retry.get("after") is not None else "교정 실행 실패"
+        elif result in ("실패", "검토"):
+            label = "재평가 실패" if result == "실패" else "재평가 보류"
+        else:
+            label = "승인 보류"
+        return {"label": label, "reason": retry.get("error") or retry.get("note") or retry.get("reason")}
+    return detail.get("followup") or {
+        "검토": {"label":"판단 보류", "reason":detail.get("reason")},
+        "실패": {"label":"확인 필요", "reason":detail.get("reason")},
+        "오류": {"label":"실행 오류", "reason":detail.get("error")},
+    }.get(status)
+
+
 def stage_times(run, receipts):
     detail = run["detail"]
     measured = detail.get("timings_ms", {})
@@ -95,6 +119,7 @@ def stage_times(run, receipts):
             times["question"] = {"basis":"batch_unknown" if generation else "provided"}
     interval("action", generated if generated is not None else run["started_epoch"], acted)
     interval("evaluation", acted, judged)
+    interval("final", judged, receipts.get("final_evaluator"))
     if run["status"]=="오류" and "after" not in detail and judged is None and "evaluation" not in measured:
         times["evaluation"] = {"basis":"not_run"}
     if run["status"]=="오류" and "before" not in detail and acted is None and "action" not in measured:
