@@ -1,0 +1,56 @@
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
+  mock_data "aws_availability_zones" {
+    defaults = { names = ["ap-northeast-2a"] }
+  }
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { value = "ami-0123456789abcdef0" }
+  }
+}
+
+run "demo_security" {
+  command = plan
+
+  variables {
+    demo_domain = "demo.example.com"
+  }
+
+  assert {
+    condition = (
+      aws_vpc_security_group_ingress_rule.https.from_port == 443 &&
+      aws_vpc_security_group_ingress_rule.https.to_port == 443 &&
+      aws_vpc_security_group_egress_rule.https.from_port == 443 &&
+      aws_vpc_security_group_egress_rule.https.to_port == 443
+    )
+    error_message = "The demo uses HTTPS for ingress and egress."
+  }
+
+  assert {
+    condition = (
+      aws_instance.demo.metadata_options[0].http_tokens == "required" &&
+      aws_instance.demo.metadata_options[0].http_put_response_hop_limit == 1 &&
+      aws_instance.demo.root_block_device[0].encrypted &&
+      aws_ebs_volume.data.encrypted
+    )
+    error_message = "IMDSv2 and encryption for both volumes are required."
+  }
+
+  assert {
+    condition = (
+      aws_s3_bucket_public_access_block.releases.block_public_acls &&
+      aws_s3_bucket_public_access_block.releases.block_public_policy &&
+      aws_s3_bucket_public_access_block.releases.ignore_public_acls &&
+      aws_s3_bucket_public_access_block.releases.restrict_public_buckets
+    )
+    error_message = "All S3 public access blocks must stay enabled."
+  }
+
+  assert {
+    condition     = aws_instance.demo.instance_type == "t3.small"
+    error_message = "The default should be the demo-sized EC2 instance."
+  }
+}

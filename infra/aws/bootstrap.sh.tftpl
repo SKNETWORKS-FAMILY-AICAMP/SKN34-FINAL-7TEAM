@@ -1,0 +1,37 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+systemctl enable --now amazon-ssm-agent
+dnf -y install docker e2fsprogs
+
+# The executable and digest are pinned to the same official Docker release.
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+  --retry 5 --output "$tmp" \
+  'https://github.com/docker/compose/releases/download/v5.6.1/docker-compose-linux-x86_64'
+printf '%s  %s\n' '47737f4236e6d3ccea7291995203f8f018058783b4c3a9469119811a0b5db8c0' "$tmp" | sha256sum --check
+install -D -m 0755 "$tmp" /usr/local/lib/docker/cli-plugins/docker-compose
+
+install -d -m 0700 /etc/caife /opt/caife/releases
+cat >/etc/caife/deploy.env <<'CONFIG'
+CAIFE_DOMAIN=${domain}
+CAIFE_BUCKET=${bucket}
+AWS_REGION=${region}
+CAIFE_VOLUME_ID=${volume_id}
+CONFIG
+printf '%s' '${setup_storage}' | base64 -d >/usr/local/sbin/caife-mount-storage
+printf '%s' '${deploy_command}' | base64 -d >/usr/local/sbin/caife-deploy
+chmod 0750 /usr/local/sbin/caife-mount-storage /usr/local/sbin/caife-deploy
+/usr/local/sbin/caife-mount-storage
+
+# Container writes must never fall through to the root volume.
+install -d -m 0755 /etc/systemd/system/docker.service.d
+cat >/etc/systemd/system/docker.service.d/caife-storage.conf <<'UNIT'
+[Unit]
+RequiresMountsFor=/var/lib/caife
+UNIT
+systemctl daemon-reload
+systemctl enable --now docker
+docker compose version

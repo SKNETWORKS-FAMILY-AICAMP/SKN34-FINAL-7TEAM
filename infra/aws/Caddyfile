@@ -1,0 +1,49 @@
+{
+	admin off
+	persist_config off
+	auto_https disable_redirects
+}
+
+{$CAIFE_DOMAIN} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+
+	basic_auth {
+		import /run/secrets/caife_demo_auth
+	}
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=86400"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Permissions-Policy "microphone=(self), camera=(self)"
+	}
+
+	route {
+		request_body {
+			max_size 64KB
+		}
+
+		@kiosk_api path /api/health /api/menus /api/menu-images/* /api/assistant/turn /api/orders /api/orders/complete
+		handle @kiosk_api {
+			reverse_proxy backend:8000 {
+				header_up -Authorization
+			}
+		}
+
+		handle /api/* {
+			respond 404
+		}
+
+		handle {
+			root * /srv
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}

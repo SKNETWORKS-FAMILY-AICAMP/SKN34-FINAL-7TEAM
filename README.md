@@ -135,3 +135,7 @@ GPT 판단을 실행할 때는 같은 주소에서 `mode: "decision"`과 `action
 [학습 결과서](docs/CAIFE_ML_학습_결과서.pdf)와 [모델·실측 지표](models/intent_baseline/)를 제공합니다. scikit-learn 1.5.2 환경에서 `joblib.load("models/intent_baseline/intent_pipeline.joblib").predict(["메뉴판을 크게 보여주세요"])`로 분류할 수 있습니다.
 
 이 모델은 단일 의도 분류 실험에 사용합니다. 키오스크의 복합 주문 판단은 GPT가 담당합니다.
+
+## AWS 발표 배포
+
+EC2 한 대의 Terraform 구성과 HTTPS, 데이터 전달, Docker 배포 절차는 [AWS 배포 가이드](infra/aws/README.md)에 정리했습니다.
