@@ -667,7 +667,6 @@ function App() {
           <div className="dialogue-card">
             <span className="dialogue-label"><span className="dialogue-dot"/> CAIFE 안내</span>
             <div className="dialogue-log"><h1>어서 오세요!<br/>주문 도와드릴게요.</h1></div>
-            {Recognition && <p className="home-voice-example">“아아 두 잔 주세요”</p>}
             {voiceFeedback}
             {assistantChoices}
           </div>
