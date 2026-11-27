@@ -94,6 +94,32 @@ class OrderRunTest(unittest.TestCase):
             result = review.execute_case(review.Execution(id=uuid4(),kind="quantity",text=text),spec_override=spec)
         self.assertEqual(result["status"], "통과")
 
+    def test_quantity_button_directions_are_grounded_in_both_screens(self):
+        items = review.get_menus()["items"]
+        spec = review.case_spec("quantity", items)
+        spec.update(preserve_state=True, initial=[{"id": items[0]["id"], "quantity": 2}])
+        name = items[0]["name"]
+        text = f"{name} 두 개 중 한 개만 빼려면 어디를 누르나요?"
+
+        def action(turn):
+            self.assertEqual(turn.state.phase, "menu")
+            self.assertEqual(turn.state.cart_quantity_buttons.screens["review"].minimum, 1)
+            return {"source": "openai", "actions": [],
+                    "customer_reply": f"아래 주문 목록에서 {name} 옆의 ‘−’ 버튼을 한 번 눌러 주세요."}
+
+        def judge(rid, role, instructions, payload, fields):
+            buttons = payload["응대 시 주문 상태"]["cart_quantity_buttons"]
+            self.assertEqual(buttons["decrease"], "−")
+            self.assertEqual(buttons["screens"]["menu"], {"location": "메뉴판 아래 주문 목록", "minimum": 0})
+            self.assertEqual(buttons["screens"]["review"], {"location": "주문 확인창", "minimum": 1})
+            self.assertEqual(payload["이전 상태"], payload["실제"]["after"])
+            self.assertEqual(payload["실행한 행동"], [])
+            return {"verdict": "통과", "certain": True, "reason": "현재 화면의 수량 버튼을 안내했습니다."}
+
+        with patch.object(review, "assistant_turn", side_effect=action), patch.object(review, "agent", side_effect=judge):
+            result = review.execute_case(review.Execution(id=uuid4(), kind="quantity", text=text), spec_override=spec)
+        self.assertEqual(result["status"], "통과")
+
     def test_full_model_is_the_default_for_all_three_roles(self):
         from backend.app.openai_order import order_model
         with patch.dict(os.environ, clear=True):

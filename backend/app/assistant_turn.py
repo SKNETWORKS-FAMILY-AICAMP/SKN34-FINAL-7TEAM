@@ -26,6 +26,22 @@ class ScreenControl(BaseModel):
     description: str = Field(min_length=1, max_length=150)
 
 
+class CartQuantityScreen(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    location: str = Field(min_length=1, max_length=80)
+    minimum: int = Field(ge=0, le=99)
+
+
+class CartQuantityButtons(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decrease: str = Field(min_length=1, max_length=4)
+    increase: str = Field(min_length=1, max_length=4)
+    maximum: int = Field(ge=1, le=99)
+    screens: dict[Literal["menu", "review"], CartQuantityScreen]
+
+
 class OrderAssistantState(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -33,6 +49,7 @@ class OrderAssistantState(BaseModel):
     category: str = Field(min_length=1, max_length=80)
     large_text: bool = False
     controls: list[ScreenControl] = Field(default_factory=list, max_length=24)
+    cart_quantity_buttons: CartQuantityButtons | None = None
     dining: Literal["매장 이용", "포장"] | None
     cart: list[dict] = Field(max_length=250)
     options: dict | None

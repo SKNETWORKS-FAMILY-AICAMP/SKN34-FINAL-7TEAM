@@ -4,6 +4,15 @@ import { PAYMENT_OPTIONS, paymentLabel } from './payment.js';
 export const EMPTY_OPTIONS = { quantity: 1, choices: {} };
 export const EMPTY_CHECKOUT = { step: 'review', supplies: [], payment: null };
 export const CHECKOUT_STEPS = ['review', 'supplies', 'payment', 'confirm'];
+export const CART_QUANTITY_BUTTONS = {
+  decrease: '−',
+  increase: '＋',
+  maximum: 99,
+  screens: {
+    menu: { location: '메뉴판 아래 주문 목록', minimum: 0 },
+    review: { location: '주문 확인창', minimum: 1 },
+  },
+};
 export const SUPPLIES = [['straw', '빨대 / 스틱'], ['bag', '캐리어 / 봉투'], ['self', '직접 가져갈게요']];
 
 const DINING = ['매장 이용', '포장'];
@@ -140,6 +149,7 @@ export function makeOrderTurn({ transcript, items, history, state }) {
       phase: currentPhase(state),
       large_text: Boolean(state.largeText),
       controls: screenControls(state).map(({ id, label, description }) => ({ id, label, description })),
+      ...(cart.length ? { cart_quantity_buttons: CART_QUANTITY_BUTTONS } : {}),
       category: menuView.category, dining,
       cart: cart.map((item) => ({
         line_id: item.lineId, menu_id: item.id, name: item.name, temperature: item.temperature ?? null,

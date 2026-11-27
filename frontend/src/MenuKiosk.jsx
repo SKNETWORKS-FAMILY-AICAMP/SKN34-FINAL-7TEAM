@@ -1,4 +1,4 @@
-import { CONTROL_LABELS, textSizeControl } from './orderAssistant';
+import { CART_QUANTITY_BUTTONS, CONTROL_LABELS, textSizeControl } from './orderAssistant';
 import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import './styles/menu-kiosk.css';
 
@@ -134,7 +134,7 @@ export default function MenuKiosk({
           const temperature = item.temperature === 'ICE' ? '아이스' : item.temperature === 'HOT' ? '핫' : '';
           return <div className={`mk-cart-item${highlightedLine === item.lineId ? ' is-recent' : ''}`} key={item.lineId}>
             <div className="mk-cart-name"><strong>{item.name}</strong><small>{[temperature, ...options].filter(Boolean).join(' · ') || '기본'}</small></div>
-            <div className="mk-quantity"><button aria-label={`${item.name} 한 개 줄이기`} onClick={() => onQuantityChange(item.lineId, -1)}>−</button><span>{item.quantity}개</span><button aria-label={`${item.name} 한 개 늘리기`} onClick={() => onQuantityChange(item.lineId, 1)}>＋</button></div>
+            <div className="mk-quantity"><button aria-label={`${item.name} 한 개 줄이기`} onClick={() => onQuantityChange(item.lineId, -1)}>{CART_QUANTITY_BUTTONS.decrease}</button><span>{item.quantity}개</span><button aria-label={`${item.name} 한 개 늘리기`} onClick={() => onQuantityChange(item.lineId, 1)}>{CART_QUANTITY_BUTTONS.increase}</button></div>
             <span>{priceText(isPriceKnown(item.price) ? item.price * item.quantity : null)}</span>
           </div>;
         })}</div>

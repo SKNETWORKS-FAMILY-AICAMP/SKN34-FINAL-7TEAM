@@ -5,7 +5,7 @@ import CheckoutFlow from './CheckoutFlow';
 import { clearOrderReceipt, completeCheckout, readOrderReceipt } from './payment';
 import { addCartItem, cartLineId, categoryFromSpeech, interpretVoiceOrder, preferredKoreanVoice } from './voiceOrder';
 import { observeApproach } from './approachCamera';
-import { EMPTY_CHECKOUT, EMPTY_OPTIONS, checkoutGuide, getOrderDecision, makeOrderTurn, prepareOrderDecision, textSizeControl } from './orderAssistant';
+import { CART_QUANTITY_BUTTONS, EMPTY_CHECKOUT, EMPTY_OPTIONS, checkoutGuide, getOrderDecision, makeOrderTurn, prepareOrderDecision, textSizeControl } from './orderAssistant';
 import './styles/base.css';
 
 const VOICE_GREETING = '안녕하세요, 어서 오세요! 뭐 드릴까요?';
@@ -573,10 +573,11 @@ function App() {
   const adjustCartQuantity = (lineId, delta) => {
     cancelAssistantRequest();
     cancelRecognition();
-    const minimum = checkout ? 1 : 0;
+    const { screens, maximum } = CART_QUANTITY_BUTTONS;
+    const { minimum } = checkout ? screens.review : screens.menu;
     setCart((current) => current.flatMap((item) => {
       if ((item.lineId || item.id) !== lineId) return [item];
-      const quantity = Math.max(minimum, Math.min(99, item.quantity + delta));
+      const quantity = Math.max(minimum, Math.min(maximum, item.quantity + delta));
       return quantity > 0 ? [{ ...item, quantity }] : [];
     }));
   };

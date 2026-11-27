@@ -1,5 +1,5 @@
 import React, { useEffect, useEffectEvent, useRef } from 'react';
-import { canAdvanceCheckout, CONTROL_LABELS, SUPPLIES } from './orderAssistant';
+import { CART_QUANTITY_BUTTONS, canAdvanceCheckout, CONTROL_LABELS, SUPPLIES } from './orderAssistant';
 import { PAYMENT_OPTIONS, paymentLabel } from './payment';
 import './styles/checkout.css';
 
@@ -14,6 +14,7 @@ const optionText = (option) => {
 };
 
 function OrderRows({ cart, onQuantityChange }) {
+  const { decrease, increase, maximum, screens: { review: { minimum } } } = CART_QUANTITY_BUTTONS;
   return <div className="ck-order-list">{cart.map((item) => {
     const options = (item.selectedOptions || []).map(optionText).filter(Boolean);
     const temperature = /^\((?:ICE|HOT)\)/i.test(item.name) ? null : { ICE: '아이스', HOT: '핫' }[item.temperature];
@@ -23,11 +24,11 @@ function OrderRows({ cart, onQuantityChange }) {
     return <div className={`ck-order-row${onQuantityChange ? ' ck-editable-row' : ''}`} key={lineId}>
       <div className="ck-order-item"><strong>{item.name}</strong>{details.length > 0 && <span>{details.join(' · ')}</span>}</div>
       {onQuantityChange ? <div className="ck-quantity" role="group" aria-label={`${label} 수량`}>
-        <button type="button" aria-label={`${label} 한 개 줄이기`} disabled={item.quantity <= 1}
-          onClick={() => onQuantityChange(lineId, -1)}>−</button>
+        <button type="button" aria-label={`${label} 한 개 줄이기`} disabled={item.quantity <= minimum}
+          onClick={() => onQuantityChange(lineId, -1)}>{decrease}</button>
         <span>{item.quantity}개</span>
-        <button type="button" aria-label={`${label} 한 개 늘리기`} disabled={item.quantity >= 99}
-          onClick={() => onQuantityChange(lineId, 1)}>＋</button>
+        <button type="button" aria-label={`${label} 한 개 늘리기`} disabled={item.quantity >= maximum}
+          onClick={() => onQuantityChange(lineId, 1)}>{increase}</button>
       </div> : <span>{item.quantity}개</span>}
       <b>{PRICE(Number.isFinite(item.price) ? item.price * item.quantity : null)}</b>
     </div>;
