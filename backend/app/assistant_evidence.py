@@ -124,6 +124,8 @@ class OrderEvidence:
                 keys.append("restroom.passcode")
             if not keys or re.search(r"어디|위치", message):
                 keys.append("restroom.location")
+        if "우산꽂이" in message or re.search(r"우산.*(?:두|놓|놔|꽂|넣|보관)", message):
+            keys.append("umbrella_stand.location")
         if re.search(r"(?:뜨거운|따뜻한|온)물", message):
             keys.append("service.warm_water")
         hours = re.search(r"영업시간|문(?:여|열|닫)|오픈|마감|몇시(?:까지|부터|에)|오늘쉬|휴무|공휴일", message)
@@ -169,7 +171,7 @@ def local_information_action(transcript, evidence, categories, state):
         facts = {row["id"]: row["value"] for row in evidence["store_facts"]}
         if not facts:
             return {"type": "inform", "text": "등록된 매장 안내가 없어요. 직원에게 문의해 주세요."}
-        replies = [str(facts[key]) for key in ("restroom.location", "service.warm_water") if key in facts]
+        replies = [str(facts[key]) for key in ("restroom.location", "umbrella_stand.location", "service.warm_water") if key in facts]
         if "restroom.passcode" in facts:
             replies.append("화장실 비밀번호는 " + str(facts["restroom.passcode"]) + "예요.")
         if "hours.open" in facts and "hours.close" in facts:

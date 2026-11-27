@@ -13,6 +13,14 @@ class StoreDataTests(unittest.TestCase):
         self.assertEqual(facts["restroom.location"]["applies_to"], ["남성", "여성"])
         self.assertEqual(facts["restroom.passcode"]["applies_to"], ["남성", "여성"])
 
+    def test_umbrella_location_is_public_when_provided(self):
+        location = "우산꽂이는 정문 바로 옆 바구니에 있어요."
+        profile = {**self.sample, "umbrella_stand_location": location}
+        facts = {f["id"]: f for f in build_facts(profile)["facts"]}
+        self.assertEqual(facts["umbrella_stand.location"]["value"], location)
+        self.assertTrue(facts["umbrella_stand.location"]["customer_visible"])
+        self.assertNotIn("umbrella_stand.location", {f["id"] for f in build_facts(self.sample)["facts"]})
+
     def test_opening_days_remain_unknown(self):
         facts = {f["id"]: f for f in build_facts(self.sample)["facts"]}
         self.assertIsNone(facts["hours.open"]["days"])

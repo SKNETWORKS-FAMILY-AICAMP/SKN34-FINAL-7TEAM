@@ -43,6 +43,7 @@ class OrderEvidenceTests(unittest.TestCase):
             {"demo": True, "facts": [
                 {"id": "restroom.location", "value": "정문 옆입니다."},
                 {"id": "restroom.passcode", "value": "internal", "customer_visible": False},
+                {"id": "umbrella_stand.location", "value": "우산꽂이는 정문 바로 옆 바구니에 있어요."},
                 {"id": "service.warm_water", "value": "직원에게 문의해 주세요."},
                 {"id": "hours.open", "value": "09:00"},
                 {"id": "hours.close", "value": "21:00"},
@@ -79,6 +80,8 @@ class OrderEvidenceTests(unittest.TestCase):
     def test_store_location_water_hours_and_unknown(self):
         for text, expected in [
             ("변소 어데고?", "정문 옆"),
+            ("우산꽂이 어디예요?", "정문 바로 옆 바구니"),
+            ("우산은 어디에 두면 돼요?", "정문 바로 옆 바구니"),
             ("따뜻한 물 주세요", "직원에게 문의"),
             ("몇 시까지 열어요?", "21:00"),
             ("와이파이 비번은요?", "등록되어 있지"),
