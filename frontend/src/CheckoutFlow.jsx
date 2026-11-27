@@ -13,19 +13,28 @@ const optionText = (option) => {
   return `${option.label}${Number.isFinite(option.price) && option.price > 0 ? ` (+${PRICE(option.price)})` : ''}`;
 };
 
-function OrderRows({ cart }) {
+function OrderRows({ cart, onQuantityChange }) {
   return <div className="ck-order-list">{cart.map((item) => {
     const options = (item.selectedOptions || []).map(optionText).filter(Boolean);
     const temperature = /^\((?:ICE|HOT)\)/i.test(item.name) ? null : { ICE: '아이스', HOT: '핫' }[item.temperature];
     const details = [temperature, ...options].filter(Boolean);
-    return <div className="ck-order-row" key={item.lineId || item.id}>
-      <div><strong>{item.name}</strong>{details.length > 0 && <span>{details.join(' · ')}</span>}</div>
-      <span>{item.quantity}개</span><b>{PRICE(Number.isFinite(item.price) ? item.price * item.quantity : null)}</b>
+    const lineId = item.lineId || item.id;
+    const label = [item.name, ...details].join(' · ');
+    return <div className={`ck-order-row${onQuantityChange ? ' ck-editable-row' : ''}`} key={lineId}>
+      <div className="ck-order-item"><strong>{item.name}</strong>{details.length > 0 && <span>{details.join(' · ')}</span>}</div>
+      {onQuantityChange ? <div className="ck-quantity" role="group" aria-label={`${label} 수량`}>
+        <button type="button" aria-label={`${label} 한 개 줄이기`} disabled={item.quantity <= 1}
+          onClick={() => onQuantityChange(lineId, -1)}>−</button>
+        <span>{item.quantity}개</span>
+        <button type="button" aria-label={`${label} 한 개 늘리기`} disabled={item.quantity >= 99}
+          onClick={() => onQuantityChange(lineId, 1)}>＋</button>
+      </div> : <span>{item.quantity}개</span>}
+      <b>{PRICE(Number.isFinite(item.price) ? item.price * item.quantity : null)}</b>
     </div>;
   })}</div>;
 }
 
-export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, onControl, onPay, onFinish, guide, checkoutState, setCheckoutState, receipt, submitting, paymentError }) {
+export default function CheckoutFlow({ cart, dining, onDiningChange, onQuantityChange, onClose, onControl, onPay, onFinish, guide, checkoutState, setCheckoutState, receipt, submitting, paymentError }) {
   const { step, supplies, payment } = checkoutState;
   const completed = Boolean(receipt);
   const dialogRef = useRef(null);
@@ -85,8 +94,8 @@ export default function CheckoutFlow({ cart, dining, onDiningChange, onClose, on
       <div className="ck-content" ref={content}>
         {step === 'review' && <>
           <p className="ck-help">메뉴와 이용 방법을 확인해 주세요.</p>
-          <OrderRows cart={cart}/>
-          <div className="ck-total"><span>총 {count}개</span><strong>{total}</strong></div>
+          <OrderRows cart={cart} onQuantityChange={onQuantityChange}/>
+          <div className="ck-total" aria-live="polite" aria-atomic="true"><span>총 {count}개</span><strong>{total}</strong></div>
           {dining ? <div className="ck-summary"><p><span>이용 방법</span><strong>{dining}</strong></p></div> : <div className="ck-choice-grid"><button className="ck-choice" onClick={() => onDiningChange('매장 이용')}><strong>매장에서 먹기</strong></button><button className="ck-choice ck-primary" onClick={() => onDiningChange('포장')}><strong>포장해서 가져가기</strong></button></div>}
         </>}
         {step === 'supplies' && <>

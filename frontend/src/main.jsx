@@ -570,11 +570,13 @@ function App() {
   useEffect(() => {
     if (voicePhase === 'queued') listenAfterReply();
   }, [voicePhase]);
-  const updateHomeQuantity = (lineId, delta) => {
+  const adjustCartQuantity = (lineId, delta) => {
+    cancelAssistantRequest();
     cancelRecognition();
+    const minimum = checkout ? 1 : 0;
     setCart((current) => current.flatMap((item) => {
       if ((item.lineId || item.id) !== lineId) return [item];
-      const quantity = Math.min(99, item.quantity + delta);
+      const quantity = Math.max(minimum, Math.min(99, item.quantity + delta));
       return quantity > 0 ? [{ ...item, quantity }] : [];
     }));
   };
@@ -677,19 +679,19 @@ function App() {
           <button className="dining-button takeaway-button" onClick={() => selectDining('포장')}><span className="dining-icon"><Icon name="bag" size={42}/></span><strong>포장해서 가져가기</strong></button>
         </div>
       </section></main>
-      {cart.length > 0 && <section className="cart-bar" aria-label="주문 목록"><div className="cart-head"><div><span className="cart-icon"><Icon name="bag" size={21}/></span><strong>주문 목록</strong><span className="cart-count">{cart.reduce((sum, item) => sum + item.quantity, 0)}개</span></div><button className="clear-button" disabled={!cart.length} onClick={clearCart}>전체 비우기</button></div><div className="cart-content"><div className="cart-items">{cart.length === 0 ? <p className="cart-empty">선택한 메뉴가 여기에 보여요.</p> : cart.map((item) => <div className="cart-item" key={item.lineId || item.id}><div className="cart-item-copy"><strong>{item.name}</strong><span>{item.quantity}개 · {typeof item.price === 'number' ? `${item.price.toLocaleString('ko-KR')}원` : '가격 미확인'}</span></div><div className="cart-item-controls"><button className="qty-button" aria-label={`${item.name} 한 개 줄이기`} onClick={() => updateHomeQuantity(item.lineId || item.id, -1)}>−</button><span>{item.quantity}</span><button className="qty-button" aria-label={`${item.name} 한 개 추가`} onClick={() => updateHomeQuantity(item.lineId || item.id, 1)}>＋</button></div></div>)}</div><div className="cart-summary"><div className="cart-total"><span>주문 금액</span><strong>{cart.length && cart.every((item) => typeof item.price === 'number') ? `${cart.reduce((sum, item) => sum + item.price * item.quantity, 0).toLocaleString('ko-KR')}원` : '총액 미확인'}</strong></div><button className="checkout-button" disabled={!cart.length} onClick={openCheckout}>주문 확인 <Icon name="arrow" size={22}/></button></div></div></section>}
+      {cart.length > 0 && <section className="cart-bar" aria-label="주문 목록"><div className="cart-head"><div><span className="cart-icon"><Icon name="bag" size={21}/></span><strong>주문 목록</strong><span className="cart-count">{cart.reduce((sum, item) => sum + item.quantity, 0)}개</span></div><button className="clear-button" disabled={!cart.length} onClick={clearCart}>전체 비우기</button></div><div className="cart-content"><div className="cart-items">{cart.length === 0 ? <p className="cart-empty">선택한 메뉴가 여기에 보여요.</p> : cart.map((item) => <div className="cart-item" key={item.lineId || item.id}><div className="cart-item-copy"><strong>{item.name}</strong><span>{item.quantity}개 · {typeof item.price === 'number' ? `${item.price.toLocaleString('ko-KR')}원` : '가격 미확인'}</span></div><div className="cart-item-controls"><button className="qty-button" aria-label={`${item.name} 한 개 줄이기`} onClick={() => adjustCartQuantity(item.lineId || item.id, -1)}>−</button><span>{item.quantity}</span><button className="qty-button" aria-label={`${item.name} 한 개 추가`} onClick={() => adjustCartQuantity(item.lineId || item.id, 1)}>＋</button></div></div>)}</div><div className="cart-summary"><div className="cart-total"><span>주문 금액</span><strong>{cart.length && cart.every((item) => typeof item.price === 'number') ? `${cart.reduce((sum, item) => sum + item.price * item.quantity, 0).toLocaleString('ko-KR')}원` : '총액 미확인'}</strong></div><button className="checkout-button" disabled={!cart.length} onClick={openCheckout}>주문 확인 <Icon name="arrow" size={22}/></button></div></div></section>}
     </> : <MenuKiosk items={items} loadState={loadState} onRetry={() => setRetryKey((n) => n + 1)}
-      cart={cart} setCart={setCart} speak={speak} onHome={() => pressScreenControl('start_home')}
+      cart={cart} onQuantityChange={adjustCartQuantity} speak={speak} onHome={() => pressScreenControl('start_home')}
       onCheckout={() => pressScreenControl('review_order')}
       largeText={largeText} setLargeText={setLargeText} slow={slow} setSlow={setSlow}
       speaking={speaking} stopSpeech={stopSpeech} guide={checkout || confirmHome ? null : guide}
       menuView={menuView} onCategory={showCategory} selectedItem={selectedItem} onSelectItem={chooseItem}
       onCloseItem={() => pressScreenControl('cancel_options')} onAddItem={putInCart} highlightedLine={highlightedLine}
-      onClear={clearCart} cancelRecognition={cancelRecognition} optionDraft={optionDraft} setOptionDraft={setOptionDraft}/>}
+      onClear={clearCart} optionDraft={optionDraft} setOptionDraft={setOptionDraft}/>}
     {confirmHome && <ResetOrderDialog onCancel={() => pressScreenControl('keep_order')} onConfirm={() => pressScreenControl('reset_order')} guide={guide}/>}
     <div className="speech-status" role="status">{audioStatus}</div>
     {(checkout || receipt) && <CheckoutFlow cart={cart} dining={dining} checkoutState={checkoutState} setCheckoutState={setCheckoutState} onDiningChange={chooseCheckoutDining}
-      onClose={closeCheckout} onControl={pressScreenControl} onPay={submitPayment} onFinish={finishPayment}
+      onQuantityChange={adjustCartQuantity} onClose={closeCheckout} onControl={pressScreenControl} onPay={submitPayment} onFinish={finishPayment}
       receipt={receipt} submitting={submitting} paymentError={paymentError} guide={guide}/>}
   </div>;
 }

@@ -37,14 +37,20 @@
 .ck-order-list { max-height: min(42vh, 380px); overflow: auto; border: 1px solid #e4ded4; border-radius: 12px; }
 .ck-order-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: start; gap: 12px; padding: 16px; border-bottom: 1px solid #eae4db; font-size: 18px; line-height: 1.45; }
 .ck-order-row:last-child { border-bottom: 0; }
-.ck-order-row strong, .ck-order-row div > span { display: block; }
-.ck-order-row div > span { color: #62594d; font-size: 16px; overflow-wrap: anywhere; }
-.ck-order-row b { white-space: nowrap; }
+.ck-order-item strong, .ck-order-item span { display: block; overflow-wrap: anywhere; }
+.ck-order-item span { color: #62594d; font-size: 16px; }
+.ck-order-row b { white-space: nowrap; text-align: right; }
+.ck-editable-row { align-items: center; }
+.ck-quantity { display: inline-flex; align-items: center; justify-self: start; gap: 8px; white-space: nowrap; }
+.ck-quantity span { min-width: 3ch; text-align: center; font-weight: 750; }
+.ck-quantity button { display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 1px solid #c5bbae; border-radius: 10px; background: #fff; color: #264637; font-size: 25px; font-weight: 800; line-height: 1; }
+.ck-quantity button:hover:not(:disabled) { background: #edf3ed; }
+.ck-quantity button:disabled { opacity: .5; cursor: not-allowed; }
 .ck-total { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0; padding: 17px; border-radius: 12px; background: #f4efe6; font-size: 19px; }
 .ck-total strong { color: #554331; font-size: 23px; }
 .ck-choice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .ck-choice, .ck-select, .ck-actions button { min-height: 62px; padding: 14px; border: 2px solid #c5bbae; border-radius: 12px; background: #fff; color: #2b2924; font-size: 18px; font-weight: 750; line-height: 1.35; }
-.ck-choice { min-height: 94px; text-align: left; }
+.ck-choice { padding: 10px; text-align: center; }
 .ck-choice strong, .ck-choice span { display: block; }
 .ck-choice span { margin-top: 5px; font-size: 15px; font-weight: 600; }
 .ck-primary, .ck-actions .ck-primary { border-color: #365744; background: #365744; color: white; }
@@ -88,7 +94,8 @@
   .ck-content { padding: 17px; }
   .ck-order-row { grid-template-columns: minmax(0, 1fr) auto; }
   .ck-order-row b { grid-column: 1 / -1; }
-  .ck-choice { min-height: 85px; padding: 11px; }
+  .ck-editable-row .ck-order-item { grid-column: 1 / -1; }
+  .ck-editable-row b { grid-column: auto; }
   .ck-actions { flex-wrap: wrap; }
   .ck-actions button { min-width: 100px; }
 }

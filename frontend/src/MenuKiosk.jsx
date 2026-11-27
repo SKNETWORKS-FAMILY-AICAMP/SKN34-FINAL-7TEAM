@@ -87,9 +87,9 @@ function OptionDialog({ item, onClose, onAdd, guide, optionDraft, setOptionDraft
 }
 
 export default function MenuKiosk({
-  items = [], loadState, onRetry, cart = [], setCart, speak, onHome, onCheckout, largeText, setLargeText,
+  items = [], loadState, onRetry, cart = [], onQuantityChange, speak, onHome, onCheckout, largeText, setLargeText,
   slow, setSlow, speaking, stopSpeech, guide, menuView, onCategory, selectedItem, onSelectItem, onCloseItem,
-  onAddItem, highlightedLine, onClear, cancelRecognition, optionDraft, setOptionDraft,
+  onAddItem, highlightedLine, onClear, optionDraft, setOptionDraft,
 }) {
   const { category } = menuView;
   const [search, setSearch] = useState('');
@@ -114,10 +114,6 @@ export default function MenuKiosk({
   const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   const total = cart.length && cart.every((item) => isPriceKnown(item.price)) ? priceText(cart.reduce((sum, item) => sum + item.price * item.quantity, 0)) : '총액 미확인';
-  const adjust = (lineId, delta) => {
-    cancelRecognition();
-    setCart((current) => current.flatMap((entry) => { if (entry.lineId !== lineId) return [entry]; const quantity = entry.quantity + delta; return quantity > 0 ? [{ ...entry, quantity: Math.min(99, quantity) }] : []; }));
-  };
   return <div className={`mk-page${largeText ? ' mk-large' : ''}`}>
     <header className="mk-header"><div className="mk-header-row"><button onClick={onHome} className="mk-home">← {CONTROL_LABELS.start_home}</button><div className="mk-brand"><span>☕</span><strong>CAIFE</strong><small>함께 고르는 카페</small></div><div className="mk-tools"><button aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>{largeText ? textSizeControl(largeText).label : '가가 ' + textSizeControl(largeText).label}</button><button aria-pressed={slow} onClick={() => setSlow(!slow)}>{slow ? '보통 속도' : '천천히 듣기'}</button></div></div>
       <nav ref={tabs} className="mk-tabs" aria-label="메뉴 분류">{categories.map((item) => <button key={item} aria-pressed={category === item} className={category === item ? 'is-active' : ''} onClick={() => onCategory(item)}>{item}</button>)}</nav></header>
@@ -138,7 +134,7 @@ export default function MenuKiosk({
           const temperature = item.temperature === 'ICE' ? '아이스' : item.temperature === 'HOT' ? '핫' : '';
           return <div className={`mk-cart-item${highlightedLine === item.lineId ? ' is-recent' : ''}`} key={item.lineId}>
             <div className="mk-cart-name"><strong>{item.name}</strong><small>{[temperature, ...options].filter(Boolean).join(' · ') || '기본'}</small></div>
-            <div className="mk-quantity"><button aria-label={`${item.name} 한 개 줄이기`} onClick={() => adjust(item.lineId, -1)}>−</button><span>{item.quantity}개</span><button aria-label={`${item.name} 한 개 늘리기`} onClick={() => adjust(item.lineId, 1)}>＋</button></div>
+            <div className="mk-quantity"><button aria-label={`${item.name} 한 개 줄이기`} onClick={() => onQuantityChange(item.lineId, -1)}>−</button><span>{item.quantity}개</span><button aria-label={`${item.name} 한 개 늘리기`} onClick={() => onQuantityChange(item.lineId, 1)}>＋</button></div>
             <span>{priceText(isPriceKnown(item.price) ? item.price * item.quantity : null)}</span>
           </div>;
         })}</div>
