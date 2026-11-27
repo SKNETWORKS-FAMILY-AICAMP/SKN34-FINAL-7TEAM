@@ -249,6 +249,37 @@ class AutomaticReviewTest(unittest.TestCase):
             self.assertEqual(scopes, ["cafe"] * 6 if misaligned else ["cafe"] * 7 + ["guardrail"])
             self.assertEqual([entry["text"] for entry in generated], rows[1:7] if misaligned else rows)
 
+    def test_question_prompt_receives_orderable_menu_names_and_public_store_topics(self):
+        from backend.app.assistant_evidence import OrderEvidence
+
+        menu = [
+            {"id":"ready", "name":"카페라떼", "price":3000, "categories":["커피"]},
+            {"id":"unavailable", "name":"미정 메뉴", "price":None, "categories":["커피"]},
+        ]
+        store_profile = {"demo":True, "facts":[
+            {"id":"umbrella_stand.location", "value":"정문 옆 바구니", "topic":"우산꽂이 위치", "customer_visible":True},
+            {"id":"restroom.passcode", "value":"demo-value", "topic":"화장실 이용 비밀번호", "customer_visible":True},
+            {"id":"internal", "value":"internal-value", "topic":"직원 전용 정보", "customer_visible":False},
+        ]}
+        repository = OrderEvidence([], [], store_profile)
+        receipt = {"response_id":"test","model":"offline"}
+
+        def agent(run_id, role, instructions, payload, fields, **kwargs):
+            self.assertEqual(payload["공개 매장 안내 항목"], ["우산꽂이 위치","화장실 이용 비밀번호"])
+            self.assertNotIn("demo-value", str(payload))
+            self.assertNotIn("internal-value", str(payload))
+            if "utterances" in fields:
+                self.assertEqual(payload["등록 메뉴 요약"], {"커피":["카페라떼"]})
+                return {"utterances":[{"situation":"비가 오는 날 카페 방문", "text":"우산은 어디에 두나요?"}],
+                        "generation_receipt":receipt}
+            return {"annotations":[{"number":1,"rubric":"등록된 우산꽂이 위치를 안내합니다.","scope":"cafe",
+                                     "preserve_state":True,"label":"기타","initial":[],"expected":[]}],
+                    "generation_receipt":receipt}
+
+        with patch.object(OrderEvidence,"from_storage",return_value=repository), patch.object(review,"agent",side_effect=agent):
+            rows = review.generate_questions("test",menu,1)
+        self.assertEqual(rows[0]["text"], "우산은 어디에 두나요?")
+
     def test_invalid_annotation_cannot_be_routed(self):
         from question_scenarios import make_questions
         items = review.get_menus()["items"]

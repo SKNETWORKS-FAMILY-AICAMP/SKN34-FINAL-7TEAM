@@ -255,7 +255,10 @@ def generate_questions(run_id, items, size):
         recent = [r[0] for r in con.execute("""SELECT json_extract(detail,'$.title') FROM kiosk_runs
             WHERE parent IS NULL AND json_extract(detail,'$.generation.scope')='cafe'
             ORDER BY rowid DESC LIMIT 8""")]
-    return make_questions(agent, run_id, items, size, recent)
+    from backend.app.assistant_evidence import OrderEvidence
+    repository = OrderEvidence.from_storage()
+    store_topics = [fact["topic"] for fact in repository.store.values() if isinstance(fact.get("topic"), str)]
+    return make_questions(agent, run_id, items, size, recent, store_topics=store_topics)
 
 
 def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_feedback=None, human_trial=False):
