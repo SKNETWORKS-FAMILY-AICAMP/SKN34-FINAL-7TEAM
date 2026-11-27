@@ -45,6 +45,12 @@ export const CONTROL_LABELS = {
   add_selected:'주문 목록에 담기', close_checkout:'주문 확인 닫기',
 };
 
+export function textSizeControl(largeText) {
+  return largeText
+    ? { id:'default_text', label:'기본 크기', description:'글씨와 메뉴판을 기본 크기로 돌아가게 해요.', action:{ type:'set_large_text', enabled:false } }
+    : { id:'large_text', label:'크게 보기', description:'글씨와 메뉴판을 크게 표시해요.', action:{ type:'set_large_text', enabled:true } };
+}
+
 export function previousCheckoutStep(step) {
   return CHECKOUT_STEPS[CHECKOUT_STEPS.indexOf(step) - 1];
 }
@@ -62,8 +68,9 @@ function screenControls(state) {
     control('take_out', '포장 주문으로 선택해요.', { type:'choose_dining_control', value:'포장' }),
   ];
   const phase = currentPhase(state);
-  if (phase === 'home') return dining;
+  if (phase === 'home') return [textSizeControl(state.largeText), ...dining];
   if (phase === 'menu') return [
+    textSizeControl(state.largeText),
     control('start_home', state.cart.length
       ? '시작 화면으로 돌아가기 전에 담은 메뉴를 지울지 먼저 확인해요.'
       : '시작 화면으로 돌아가요.', { type:'request_cancel' }),
@@ -130,7 +137,8 @@ export function makeOrderTurn({ transcript, items, history, state }) {
   return {
     version: 1, transcript: transcript.trim(), history: history.slice(-8),
     state: {
-            phase: currentPhase(state),
+      phase: currentPhase(state),
+      large_text: Boolean(state.largeText),
       controls: screenControls(state).map(({ id, label, description }) => ({ id, label, description })),
       category: menuView.category, dining,
       cart: cart.map((item) => ({
@@ -196,6 +204,11 @@ export function prepareOrderDecision({ decision, state, items }) {
     const duringOrder = !next.confirmHome && !next.checkout;
     const fromControl = requested.type === 'press_control';
     switch (action.type) {
+      case 'set_large_text':
+        assertOrder(fromControl);
+        next.largeText = action.enabled;
+        message = action.enabled ? '글씨를 크게 표시했어요.' : '글씨를 기본 크기로 돌렸어요.';
+        break;
       case 'inform':
         if (action.clear_info === true && next.pending?.purpose === 'info') next.pending = null;
         message = boundedText(action.text, 280);

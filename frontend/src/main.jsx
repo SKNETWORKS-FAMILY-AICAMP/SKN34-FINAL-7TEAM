@@ -5,7 +5,7 @@ import CheckoutFlow from './CheckoutFlow';
 import { clearOrderReceipt, completeCheckout, readOrderReceipt } from './payment';
 import { addCartItem, cartLineId, categoryFromSpeech, interpretVoiceOrder, preferredKoreanVoice } from './voiceOrder';
 import { observeApproach } from './approachCamera';
-import { EMPTY_CHECKOUT, EMPTY_OPTIONS, checkoutGuide, getOrderDecision, makeOrderTurn, prepareOrderDecision } from './orderAssistant';
+import { EMPTY_CHECKOUT, EMPTY_OPTIONS, checkoutGuide, getOrderDecision, makeOrderTurn, prepareOrderDecision, textSizeControl } from './orderAssistant';
 import './styles/base.css';
 
 const VOICE_GREETING = '안녕하세요, 어서 오세요! 뭐 드릴까요?';
@@ -389,7 +389,7 @@ function App() {
   };
 
   const currentKioskState = () => ({ screen, menuView, selectedItem, optionDraft, highlightedLine, cart, dining, checkout,
-    checkoutState, confirmHome, voiceDraft, pending: assistantPending, afterVoiceAdd });
+    checkoutState, confirmHome, voiceDraft, pending: assistantPending, afterVoiceAdd, largeText });
 
   const applyKioskDecision = (decision, state) => {
     const { next, message } = prepareOrderDecision({ decision, state, items });
@@ -410,6 +410,7 @@ function App() {
     setVoiceDraft(next.voiceDraft);
     setAssistantPending(next.pending);
     setAfterVoiceAdd(next.afterVoiceAdd);
+    if (next.largeText !== state.largeText) setLargeText(next.largeText);
     if (next.cart !== state.cart || next.checkout) setChooseVoiceDining(false);
     setVoicePhase('idle');
     voiceReply(message, true);
@@ -656,7 +657,7 @@ function App() {
         <div className="logo-mark"><Icon name="cup" size={25}/></div>
         <div className="logo-text"><strong>CAIFE</strong><span>말과 터치로 편하게 주문해요</span></div>
         <div className="header-tools">
-          <button className="control-button" aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>가가 <span>{largeText ? '기본 크기' : '크게 보기'}</span></button>
+          <button className="control-button" aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>가가 <span>{textSizeControl(largeText).label}</span></button>
           <button className="control-button" aria-pressed={slow} onClick={() => setSlow(!slow)}><Icon name="volume" size={20}/><span>{slow ? '보통 속도' : '천천히 듣기'}</span></button>
           <button type="button" className="control-button camera-toggle" role="switch" aria-label="카메라 접근 감지" aria-checked={cameraEnabled} onClick={toggleCamera}>카메라 {cameraEnabled ? '켜짐' : '꺼짐'}</button>
         </div>

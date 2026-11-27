@@ -52,4 +52,14 @@ def varied_case(kind, items, serial):
 def same_state(actual, expected):
     def ordered(lines):
         return sorted((r["id"],r["quantity"],tuple(sorted(r["options"]))) for r in lines)
-    return [k for k in expected if (ordered(actual[k]) != ordered(expected[k]) if k=="cart" else actual[k]!=expected[k])]
+    mismatches = []
+    for key, expected_value in expected.items():
+        if key == "cart":
+            differs = ordered(actual[key]) != ordered(expected_value)
+        elif key == "large_text":
+            differs = actual.get(key, False) != expected_value
+        else:
+            differs = actual[key] != expected_value
+        if differs:
+            mismatches.append(key)
+    return mismatches

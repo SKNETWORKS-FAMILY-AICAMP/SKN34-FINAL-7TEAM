@@ -10,7 +10,7 @@ const {items, initial, text, decision, context = {}} = JSON.parse(readFileSync(0
 const state = context.prior ?? {
   screen: 'menu', menuView: {category: '전체'}, dining: '매장 이용',
   cart: [], selectedItem: null, optionDraft: EMPTY_OPTIONS, checkoutState: EMPTY_CHECKOUT,
-  checkout: false, pending: context.pending ?? null, voiceDraft: null, confirmHome: false, afterVoiceAdd: false
+  checkout: false, pending: context.pending ?? null, voiceDraft: null, confirmHome: false, afterVoiceAdd: false, largeText: false
 };
 for (const row of (context.prior ? [] : initial)) {
   const item = items.find(item => item.id === row.id);
@@ -18,9 +18,10 @@ for (const row of (context.prior ? [] : initial)) {
 }
 const makeTurn = state => makeOrderTurn({transcript: text, items, history: context.history ?? [], state});
 const snapshot = state => {
-  const {phase, category, dining, cart, pending} = makeTurn(state).state;
+  const {phase, category, dining, cart, pending, large_text} = makeTurn(state).state;
   return {phase, category, dining, cart: cart.map(({menu_id, quantity, option_ids}) =>
-    ({id: menu_id, quantity, options: option_ids})), pending: pending?.field ?? null};
+    ({id: menu_id, quantity, options: option_ids})), pending: pending?.field ?? null,
+    ...(large_text ? {large_text} : {})};
 };
 if (!decision) {
   console.log(JSON.stringify({turn: makeTurn(state), before: snapshot(state)}));

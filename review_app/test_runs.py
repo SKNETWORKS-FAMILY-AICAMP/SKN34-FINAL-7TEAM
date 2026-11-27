@@ -76,6 +76,24 @@ class OrderRunTest(unittest.TestCase):
             result = review.execute_case(review.Execution(id=uuid4(), kind="quantity", text=text), spec_override=spec)
         self.assertEqual(result["status"], "통과")
 
+    def test_judge_receives_actual_large_text_state_after_pressing_control(self):
+        items = review.get_menus()["items"]
+        text = "가격 안 보이는데 글씨 좀 크게 해 주세요."
+        spec = review.case_spec("quantity", items)
+        spec["expected"] = {"large_text": True}
+        action = {"type":"press_control", "control_id":"large_text"}
+
+        def judge(rid, role, instructions, payload, fields):
+            self.assertFalse(payload["응대 시 주문 상태"]["large_text"])
+            self.assertIn("large_text", {item["id"] for item in payload["응대 시 주문 상태"]["controls"]})
+            self.assertTrue(payload["실제"]["after"]["large_text"])
+            self.assertEqual(payload["이전 상태"]["cart"], payload["실제"]["after"]["cart"])
+            return {"verdict":"통과", "certain":True, "reason":"글씨만 확대했습니다."}
+
+        with patch.object(review,"assistant_turn",return_value={"source":"openai","actions":[action]}), patch.object(review,"agent",side_effect=judge):
+            result = review.execute_case(review.Execution(id=uuid4(),kind="quantity",text=text),spec_override=spec)
+        self.assertEqual(result["status"], "통과")
+
     def test_full_model_is_the_default_for_all_three_roles(self):
         from backend.app.openai_order import order_model
         with patch.dict(os.environ, clear=True):

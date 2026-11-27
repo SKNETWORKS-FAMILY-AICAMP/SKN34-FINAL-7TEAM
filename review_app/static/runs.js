@@ -14,13 +14,13 @@ function options(select, value) {
   if(value==='customer')select.add(new Option('손님 자유 상황','customer'));
   if(value) select.value=value;
 }
-const terms = {menu:'메뉴판',review:'주문 확인',temperature:'온도',cart:'장바구니',category:'카테고리',phase:'화면',pending:'추가 질문',dining:'이용 방식',
+const terms = {menu:'메뉴판',review:'주문 확인',temperature:'온도',cart:'장바구니',large_text:'글씨 크기',category:'카테고리',phase:'화면',pending:'추가 질문',dining:'이용 방식',
 read_cart:'주문 내역 안내',store_info:'매장 정보 안내',menu_details:'메뉴 정보 안내',answer_information:'메뉴 정보 조회',previous_screen_help:'이전 화면 버튼 안내',press_control:'버튼 누르기',explain_control:'버튼 안내',staff_request:'직원 문의 안내',off_topic:'카페 외 질문 안내',cannot_help:'요청 재확인',set_dining:'매장·포장 선택',request_cancel:'주문 취소 확인',add_items:'주문 추가',set_cart_quantity:'수량 변경',inform:'안내',ask:'재질문',show_category:'카테고리 열기',open_checkout:'주문 확인 열기',
 question_generator:'질문',action_generator:'행동',supervisor:'평가',final_evaluator:'최종평가'};
 function state(s,names) {
   if (!s) return '기록 없음';
   const cart=s.cart.map(r=>(names[r.id]??r.id)+' × '+r.quantity+(r.options?.length?' ('+r.options.map(o=>o==='shot_1'?'샷 1개 추가':o).join(', ')+')':'')).join(', ');
-  return [terms[s.phase]??s.phase,s.category,s.dining,cart||'빈 장바구니',s.pending?'질문 · '+(terms[s.pending]??s.pending):''].filter(Boolean).join(' / ');
+  return [terms[s.phase]??s.phase,s.category,s.dining,s.large_text?'큰 글씨':null,cart||'빈 장바구니',s.pending?'질문 · '+(terms[s.pending]??s.pending):''].filter(Boolean).join(' / ');
 }
 function cost(rows) {
   if (!rows.length) return '—';

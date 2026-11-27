@@ -31,6 +31,7 @@ class OrderAssistantState(BaseModel):
 
     phase: Literal["home", "menu", "options", "review", "supplies", "payment", "confirm", "cancel_confirmation"]
     category: str = Field(min_length=1, max_length=80)
+    large_text: bool = False
     controls: list[ScreenControl] = Field(default_factory=list, max_length=24)
     dining: Literal["매장 이용", "포장"] | None
     cart: list[dict] = Field(max_length=250)

@@ -57,6 +57,22 @@ test('only enabled buttons can be used, and previous returns to the preceding ch
   assert.equal(next.dining, payment.dining);
 });
 
+test('voice uses the visible text size control and preserves the order', () => {
+  const order = apply(initial, [{ type: 'add_items', items: [{ menu_id: 'ice', quantity: 1, option_ids: [] }] }]).next;
+  const turn = makeOrderTurn({ transcript: '글씨 크게 볼 수 있어요?', items, history: [], state: order });
+  assert.equal(turn.state.large_text, false);
+  assert.equal(turn.state.controls.find(control => control.id === 'large_text').label, '크게 보기');
+  const enlarged = apply(order, [{ type: 'press_control', control_id: 'large_text' }]);
+  assert.equal(enlarged.next.largeText, true);
+  assert.match(enlarged.message, /글씨를 크게/);
+  assert.equal(enlarged.next.screen, order.screen);
+  assert.equal(enlarged.next.cart, order.cart);
+  const turnAfter = makeOrderTurn({ transcript: '기본 글씨 크기로 해 주세요', items, history: [], state: enlarged.next });
+  assert.equal(turnAfter.state.large_text, true);
+  assert.equal(turnAfter.state.controls.find(control => control.id === 'default_text').label, '기본 크기');
+  assert.equal(apply(enlarged.next, [{ type: 'press_control', control_id: 'default_text' }]).next.largeText, false);
+});
+
 test('opening the start screen asks before removing an existing order', () => {
   const order = apply(initial,[{ type:'add_items', items:[{ menu_id:'ice', quantity:1, option_ids:[] }] }]).next;
   const { next: confirmation } = apply(order,[{ type:'press_control', control_id:'start_home' }]);

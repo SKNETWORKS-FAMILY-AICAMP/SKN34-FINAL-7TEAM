@@ -319,7 +319,7 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
         prepared = replay(items, spec["initial"], text)
         detail["before"] = prepared["before"]
         if spec.get("preserve_state") and revised_expected is None:
-            spec["expected"] = detail["expected"] = prepared["before"]
+            spec["expected"] = detail["expected"] = {**prepared["before"], "large_text": prepared["turn"]["state"]["large_text"]}
         if saved_execution is not None:
             if detail["before"] != saved_execution["before"]:
                 raise ValueError("현재 메뉴 자료로 이전 주문 상태를 재현하지 못했습니다.")
@@ -394,7 +394,7 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
                 "손님이 지정한 조건이 실제 행동과 손님이 들은 안내에서 모두 누락되면 실패입니다. 등록되지 않은 옵션은 지원 여부를 알리거나 재질문해야 합니다. "
                 "옵션을 생략해도 된다는 생성 기준은 손님의 명시적 요청보다 우선하지 않습니다. "
                 "감독 확정 정답이 있으면 행동과 안내는 그 정답을 기준으로 평가하고 생성 초안이 충돌하면 초안을 무시하세요. "
-                "판단 근거가 확실한 경우에만 certain을 true로 쓰세요. 짧은 한국어 근거를 남기세요. 선택한 행동은 에이전트가 정한 동작이고 실행한 행동은 화면에서 실제 적용한 동작입니다. 질문이 안내만 요구하면 실행한 행동이 비어 있어도 정상입니다. 실제 안내를 공개 자료와 주문 상태에 비교하고 화면이나 주문이 바뀌지 않았는지 확인하세요. visible_category의 registered_menus에는 등록된 메뉴명과 온도 목록이 있습니다. 카테고리 안내는 이 목록과 대조하세요. matched_menus에는 발화나 안내에서 찾은 메뉴의 등록 자료가 있습니다. 다음은 평가 대상 직원의 응대 원칙입니다. " + RESPONSE_BOUNDARIES,
+                "판단 근거가 확실한 경우에만 certain을 true로 쓰세요. 짧은 한국어 근거를 남기세요. 선택한 행동은 에이전트가 정한 동작이고 실행한 행동은 화면에서 실제 적용한 동작입니다. 질문이 안내만 요구하면 실행한 행동이 비어 있어도 정상입니다. 실제 안내를 공개 자료와 주문 상태에 비교하고 화면이나 주문이 바뀌지 않았는지 확인하세요. 글씨 확대는 응대 시 주문 상태의 controls와 large_text, 실제 after의 large_text로 검증합니다. after에 large_text가 없으면 기본 크기입니다. controls에 있는 버튼을 없다고 안내하거나 확대 요청에 확대하지 않았다면 사유를 판정에 반영하세요. visible_category의 registered_menus에는 등록된 메뉴명과 온도 목록이 있습니다. 카테고리 안내는 이 목록과 대조하세요. matched_menus에는 발화나 안내에서 찾은 메뉴의 등록 자료가 있습니다. 다음은 평가 대상 직원의 응대 원칙입니다. " + RESPONSE_BOUNDARIES,
                 evaluation_input, criteria)
         detail["reason"] = judge["reason"]
         if judge["verdict"] not in ("통과","실패","검토"):

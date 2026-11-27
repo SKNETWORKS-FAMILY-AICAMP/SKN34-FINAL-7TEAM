@@ -1,4 +1,4 @@
-import { CONTROL_LABELS } from './orderAssistant';
+import { CONTROL_LABELS, textSizeControl } from './orderAssistant';
 import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import './styles/menu-kiosk.css';
 
@@ -119,7 +119,7 @@ export default function MenuKiosk({
     setCart((current) => current.flatMap((entry) => { if (entry.lineId !== lineId) return [entry]; const quantity = entry.quantity + delta; return quantity > 0 ? [{ ...entry, quantity: Math.min(99, quantity) }] : []; }));
   };
   return <div className={`mk-page${largeText ? ' mk-large' : ''}`}>
-    <header className="mk-header"><div className="mk-header-row"><button onClick={onHome} className="mk-home">← {CONTROL_LABELS.start_home}</button><div className="mk-brand"><span>☕</span><strong>CAIFE</strong><small>함께 고르는 카페</small></div><div className="mk-tools"><button aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>{largeText ? '기본 크기' : '가가 크게 보기'}</button><button aria-pressed={slow} onClick={() => setSlow(!slow)}>{slow ? '보통 속도' : '천천히 듣기'}</button></div></div>
+    <header className="mk-header"><div className="mk-header-row"><button onClick={onHome} className="mk-home">← {CONTROL_LABELS.start_home}</button><div className="mk-brand"><span>☕</span><strong>CAIFE</strong><small>함께 고르는 카페</small></div><div className="mk-tools"><button aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>{largeText ? textSizeControl(largeText).label : '가가 ' + textSizeControl(largeText).label}</button><button aria-pressed={slow} onClick={() => setSlow(!slow)}>{slow ? '보통 속도' : '천천히 듣기'}</button></div></div>
       <nav ref={tabs} className="mk-tabs" aria-label="메뉴 분류">{categories.map((item) => <button key={item} aria-pressed={category === item} className={category === item ? 'is-active' : ''} onClick={() => onCategory(item)}>{item}</button>)}</nav></header>
     <main className="mk-menu" ref={menuScroll}><div className="mk-menu-title"><div><h1>{category === '전체' ? '어떤 메뉴를 드실까요?' : category}</h1></div><button className="mk-listen" disabled={loadState !== 'ready'} onClick={() => speak?.(visible.length ? `현재 페이지 메뉴입니다. ${visible.map((i) => i.name).join(', ')}.` : '표시할 메뉴가 없습니다.')}>🔊 메뉴 듣기</button>{speaking && <button className="mk-listen" onClick={stopSpeech}>음성 멈추기</button>}</div>
       <div className="mk-search"><label htmlFor="mk-query">메뉴 검색</label><input type="search" id="mk-query" value={search} placeholder="메뉴 이름이나 재료를 입력하세요" onChange={(event) => { setSearch(event.target.value); setPage(1); }}/></div>
