@@ -135,6 +135,21 @@ def parse_allergens(value):
     return result
 
 
+def base_shots(raw, description):
+    name = re.sub(r"\s+", "", raw.get("name") or "")
+    if re.search(r"왕(?:할)?메가", name):
+        return {"status": "available", "value": 3, "source": "CAIFE 매장 기준", "policy": "king"}
+    shots = raw.get("shots")
+    stated = re.search(r"기본\s*[:：]?\s*(\d+)\s*샷", description)
+    if type(shots) is int and shots >= 0:
+        return {"status": "available", "value": shots, "source": "수집 메뉴 자료"}
+    if stated:
+        return {"status": "available", "value": int(stated[1]), "source": "수집 메뉴 설명"}
+    if {"커피", "디카페인"}.intersection(raw.get("categories") or []) and "콜드브루" not in name:
+        return {"status": "available", "value": 2, "source": "CAIFE 매장 기준", "policy": "regular"}
+    return {"status": "unavailable", "value": None}
+
+
 def structure_menu_facts(raw):
     flags = raw.get("quality_flags") or []
     specs = {
@@ -169,6 +184,7 @@ def structure_menu_facts(raw):
         if allergens["status"] == "available":
             allergens["status"] = "review_required"
     return {
+        "base_shots": base_shots(raw, description),
         "serving_size": parse_serving_size(raw.get("serving_size_raw")),
         "nutrition": nutrition,
         "allergens": allergens,
@@ -262,6 +278,8 @@ def normalize_one(raw):
         ("메뉴 분류", ", ".join(categories) or None),
         ("온도", {"ICE": "ICE (차가운 음료)", "HOT": "HOT (따뜻한 음료)"}.get(temp, temp)),
         ("상품 설명", normalized["description"]),
+        ("기본 샷 수", f'{facts["base_shots"]["value"]}샷 ({facts["base_shots"]["source"]})'
+         if facts["base_shots"]["status"] == "available" else None),
         ("컵 용량·표기량 원문", clean_text(raw.get("serving_size_raw"))),
         ("열량 원문", clean_text(raw.get("calories_raw"))),
         ("알레르기 원문", normalized["allergen"]),

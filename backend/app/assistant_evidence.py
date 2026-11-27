@@ -7,15 +7,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MENU_TOPICS = {
     "serving_size": r"용량|사이즈|크기|몇미리|몇밀리|몇ml|몇온스",
+    "base_shots": r"샷",
     "calories": r"칼로리|열량|kcal",
     "sugar": r"당류|당도|설탕|(?:덜|안)달|단맛",
-    "caffeine": r"카페인",
+    "caffeine": r"(?<!디)카페인",
     "sodium": r"나트륨",
     "protein": r"단백질",
     "saturated_fat": r"포화지방",
     "allergens": r"알레르기|알러지|알레르겐|우유|유당|견과|땅콩|달걀|계란|대두|밀가루",
 }
-DIRECT_INFO = re.compile(r"얼마|몇|알려|어디|있[어냐나습]|들어가|들어갔|들었|포함|어때|뭐야|뭐예|궁금|추천|(?:용량|카페인|알레르기|영양정보|칼로리|당류)$")
+DIRECT_INFO = re.compile(r"얼마|몇|알려|어디|있[어냐나습]|들어가|들어갔|들었|포함|어때|뭐야|뭐예|궁금|추천|(?:용량|카페인|알레르기|영양정보|칼로리|당류|샷)$")
 ORDER_REQUEST = re.compile(r"(?:[0-9]+|한|두|세|네|다섯)(?:잔|개)(?:주|담|주문|하고|이?랑|도)|(?:담아|추가해|결제해|주문할|주문해|빼줘|바꿔줘)")
 
 
@@ -42,6 +43,9 @@ class OrderEvidence:
     def __init__(self, menus, aliases, store):
         self.menus = {item["id"]: item for item in menus if isinstance(item, dict)
                       and isinstance(item.get("id"), str) and isinstance(item.get("name"), str)}
+        self.shot_policy = {shot["policy"]: shot["value"] for item in self.menus.values()
+                            if (shot := item.get("menu_facts", {}).get("base_shots", {})).get("policy")
+                            and shot.get("status") == "available"}
         self.aliases = {}
         for row in aliases:
             if not isinstance(row, dict) or not isinstance(row.get("alias"), str):
@@ -144,6 +148,7 @@ class OrderEvidence:
                     caffeine_free.append({"menu_id":item["id"],"name":item["name"],"categories":item.get("categories",[])})
         return {
             "caffeine_free_menus": caffeine_free,
+            "base_shots_policy": self.shot_policy if "base_shots" in topics else {},
             "menu_topics": topics, "menu_status": "ambiguous" if len(ids) > 1 else "available" if ids
             else ("need_menu" if self.menus else "unavailable") if topics else "none",
             "match_count": len(ids), "decaf_requested": decaf,
@@ -191,7 +196,20 @@ def local_information_action(transcript, evidence, categories, state):
     if evidence["menu_status"] == "unavailable":
         return {"type": "inform", "text": "메뉴 정보를 불러오지 못했어요. 직원에게 문의해 주세요."}
     if not matches:
+        if topics == ["base_shots"]:
+            policies = evidence.get("base_shots_policy", {})
+            for pattern, key, label in ((r"왕(?:할)?메가(?:사이즈|커피)?(?:는|은|에|의)?(?:기본)?(?:샷|몇)",
+                                         "king", "왕메가와 왕할메가"),
+                                        (r"(?:일반|보통)커피(?:는|은|에|의)?(?:기본)?(?:샷|몇)",
+                                         "regular", "일반 커피")):
+                if re.match(pattern, message) and key in policies:
+                    return {"type": "inform", "text": f"{label}는 기본 {policies[key]}샷이에요."}
         return {"type": "inform", "text": "정보가 궁금한 메뉴 이름을 말씀해 주세요."}
+    if topics == ["base_shots"]:
+        shot_values = {(item["facts"].get("base_shots") or {}).get("value") for item in matches}
+        names = {item["name"] for item in matches}
+        if len(names) == 1 and len(shot_values) == 1 and None not in shot_values:
+            return {"type": "inform", "text": f"{names.pop()}는 기본 {shot_values.pop()}샷이에요.", "clear_info": True}
     if evidence["match_count"] > 1:
         if state.get("rule_draft") or (state.get("pending") and state["pending"].get("purpose") != "info"):
             return {"type": "inform", "text": "정보가 궁금한 메뉴의 이름과 온도를 함께 말씀해 주세요."}
@@ -201,6 +219,11 @@ def local_information_action(transcript, evidence, categories, state):
     facts = matches[0]["facts"]
     replies = []
     for topic in topics:
+        if topic == "base_shots":
+            shot = facts.get("base_shots") or {}
+            replies.append(f'기본 샷은 {shot["value"]}개예요.' if shot.get("status") == "available"
+                           else "기본 샷 수는 등록된 자료에서 확인하기 어려워요.")
+            continue
         if topic == "allergens":
             allergens = facts.get("allergens") or {}
             ingredients = allergens.get("items") or []

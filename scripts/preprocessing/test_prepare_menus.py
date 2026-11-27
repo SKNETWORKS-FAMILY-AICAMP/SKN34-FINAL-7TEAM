@@ -22,6 +22,24 @@ class MenuPreprocessingTests(unittest.TestCase):
         self.assertNotIn("카페인 원문", doc["text"])
         self.assertEqual(doc["quality_flags"], ["caffeine_unit_g_review"])
 
+    def test_shot_count_uses_full_menu_name_and_preserves_recipe_data(self):
+        cases = (
+            ("카페라떼", ["커피"], "", 2),
+            ("왕메가카페라떼", ["커피"], "", 3),
+            ("왕메가 헛개리카노", ["커피"], "", 3),
+            ("디카페인 왕메가헛개리카노", ["디카페인"], "", 3),
+            ("왕할메가커피", ["커피"], "", 3),
+            ("왕메가사과유자", ["티"], "", 3),
+            ("아메리카노", ["커피"], "[기본4샷]", 4),
+            ("콜드브루오리지널", ["커피"], "", None),
+        )
+        for name, categories, description, expected in cases:
+            with self.subTest(menu=name):
+                item, document = normalize_one({"id":"test","name":name,"categories":categories,"description_raw":description})
+                self.assertEqual(item["menu_facts"]["base_shots"]["value"], expected)
+                if expected is not None:
+                    self.assertIn(f"기본 샷 수: {expected}샷", document["text"])
+
     def test_shared_name_keeps_both_temperatures_and_iced_alias_is_specific(self):
         ice = {"id": "ice", "name": "아메리카노", "temperature": "ICE", "price": 2000}
         hot = {"id": "hot", "name": "아메리카노", "temperature": "HOT", "price": 2000}

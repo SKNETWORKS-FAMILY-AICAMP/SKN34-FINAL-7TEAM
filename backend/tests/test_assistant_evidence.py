@@ -71,6 +71,27 @@ class OrderEvidenceTests(unittest.TestCase):
         self.assertIn("확인하기 어려워요", answer["text"])
         self.assertNotIn("5g", answer["text"])
 
+    def test_shots_answer_for_full_product_name_and_same_temperature_variants(self):
+        rule = {"status":"available", "value":3, "policy":"king"}
+        self.repository = OrderEvidence([
+            {"id":product, "name":name, "temperature":temperature, "menu_facts":{"base_shots":rule}}
+            for product, name, temperature in (
+                ("latte","왕메가카페라떼","ICE"),
+                ("hot","왕메가헛개리카노","HOT"),
+                ("ice","왕메가헛개리카노","ICE"),
+                ("decaf","디카페인 왕메가헛개리카노","ICE"),
+                ("hal","왕할메가커피","ICE"),
+            )
+        ], [], {})
+        for question in ("왕메가 카페라떼 기본 샷 몇 개예요?", "왕메가 헛개리카노 몇 샷?",
+                         "디카페인 왕메가 헛개리카노 기본 샷은 몇 개예요?", "왕할메가커피 몇 샷이에요?"):
+            with self.subTest(question=question):
+                _, action = self.turn(question)
+                self.assertEqual(action["type"], "inform")
+                self.assertIn("기본 3샷", action["text"])
+        _, order_request = self.turn("왕메가 카페라떼에 샷 하나 추가해 주세요.")
+        self.assertIsNone(order_request)
+
     def test_allergy_information_uses_selected_item_without_safety_claim(self):
         state = {**self.state, "options": {"menu_id": "latte"}}
         _, action = self.turn("이거 우유 들어갔어요?", state)

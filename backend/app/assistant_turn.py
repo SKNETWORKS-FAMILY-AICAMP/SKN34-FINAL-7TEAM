@@ -111,6 +111,9 @@ def public_context(repository, evidence, catalog, transcript_history, state):
         facts = repository.menus.get(menu_id, {}).get("menu_facts", {})
         row = {"menu_id": menu_id, "name": current["name"], "temperature": current.get("temperature"),
                "description": current.get("description_raw"), "price_krw": current.get("price")}
+        shots = facts.get("base_shots") or {}
+        if shots.get("status") == "available":
+            row["base_shots"] = shots["value"]
         volume = facts.get("serving_size") or {}
         if volume.get("status") == "available":
             row["serving_size"] = {key: volume.get(key) for key in ("value", "unit", "kind", "basis")}
@@ -127,6 +130,7 @@ def public_context(repository, evidence, catalog, transcript_history, state):
         "store": {key: fact["value"] for key, fact in repository.store.items()},
         "matched_menus": menus,
         "caffeine_free_menus": evidence["caffeine_free_menus"],
+        "base_shots_policy": evidence.get("base_shots_policy", {}),
     }
 
 
