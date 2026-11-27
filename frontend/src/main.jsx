@@ -596,6 +596,11 @@ function App() {
     };
   }, []);
   const clearCart = () => {
+    if (screen === 'menu') {
+      resetVoice();
+      pressScreenControl('clear_cart');
+      return;
+    }
     setCart([]);
     setHighlightedLine(null);
     resetVoice();

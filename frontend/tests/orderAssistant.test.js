@@ -73,6 +73,23 @@ test('voice uses the visible text size control and preserves the order', () => {
   assert.equal(apply(enlarged.next, [{ type: 'press_control', control_id: 'default_text' }]).next.largeText, false);
 });
 
+test('the visible clear button empties mixed orders without leaving the menu', () => {
+  const state = apply(initial, [
+    { type: 'set_dining', value:'포장' },
+    { type: 'add_items', items: [
+      { menu_id:'ice', quantity:1, option_ids:[] },
+      { menu_id:'hot', quantity:2, option_ids:[] },
+    ] },
+  ]).next;
+  const { next, message } = apply(state, [{ type:'press_control', control_id:'clear_cart' }]);
+  assert.deepEqual(next.cart, []);
+  assert.equal(next.dining, '포장');
+  assert.equal(next.screen, 'menu');
+  assert.equal(next.confirmHome, false);
+  assert.match(message, /모두 지웠어요/);
+  assert.throws(() => apply(next, [{ type:'press_control', control_id:'clear_cart' }]));
+});
+
 test('opening the start screen asks before removing an existing order', () => {
   const order = apply(initial,[{ type:'add_items', items:[{ menu_id:'ice', quantity:1, option_ids:[] }] }]).next;
   const { next: confirmation } = apply(order,[{ type:'press_control', control_id:'start_home' }]);

@@ -46,7 +46,7 @@ export function checkoutGuide(step, dining) {
 }
 
 export const CONTROL_LABELS = {
-  start_home:'처음으로', review_order:'주문 확인하기', cancel_options:'취소',
+  start_home:'처음으로', review_order:'주문 확인하기', cancel_options:'취소', clear_cart:'전체 삭제',
   return_to_menu:'메뉴로 돌아가기', checkout_back:'이전', continue_checkout:'다음',
   skip_supplies:'필요 없어요', complete_supplies:'선택 완료', dine_in:'매장에서 먹기',
   take_out:'포장해서 가져가기',
@@ -83,7 +83,10 @@ function screenControls(state) {
     control('start_home', state.cart.length
       ? '시작 화면으로 돌아가기 전에 담은 메뉴를 지울지 먼저 확인해요.'
       : '시작 화면으로 돌아가요.', { type:'request_cancel' }),
-    ...(state.cart.length ? [control('review_order', '담은 메뉴와 금액을 확인해요.', { type:'open_checkout' })] : []),
+    ...(state.cart.length ? [
+      control('review_order', '담은 메뉴와 금액을 확인해요.', { type:'open_checkout' }),
+      control('clear_cart', '담은 메뉴를 모두 삭제하고 현재 메뉴판에 머물러요.', { type:'clear_cart' }),
+    ] : []),
   ];
   if (phase === 'options') return [
     control('cancel_options', '옵션 창을 닫고 메뉴판으로 돌아가요. 담은 메뉴는 그대로예요.', { type:'close_options' }),
@@ -292,6 +295,11 @@ export function prepareOrderDecision({ decision, state, items }) {
         Object.assign(next, { screen: 'menu', selectedItem: null, optionDraft: EMPTY_OPTIONS, pending: null,
           voiceDraft: null, afterVoiceAdd: false, checkout: true, checkoutState: EMPTY_CHECKOUT });
         message = checkoutGuide('review', next.dining);
+        break;
+      case 'clear_cart':
+        assertOrder(fromControl);
+        Object.assign(next, { cart:[], highlightedLine:null, pending:null, voiceDraft:null, afterVoiceAdd:false });
+        message = '담아 두신 메뉴를 모두 지웠어요.';
         break;
       case 'request_cancel':
         assertOrder(!next.confirmHome && position === decision.actions.length - 1);

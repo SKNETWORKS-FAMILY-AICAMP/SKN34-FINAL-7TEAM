@@ -80,21 +80,21 @@ class AutomaticReviewTest(unittest.TestCase):
                 before_request({"model":batch_meter.review_model("action_generator"), "max_output_tokens":600})
                 record_response(receipt())
                 self.assertNotIn(text, {example["text"] for example in payload.get("approved_examples", [])})
-                trial = payload.get("trial_feedback")
-                if trial:
-                    self.assertEqual(trial, {"guidance": correction, "human": False})
-                quantity = 1 if trial and pass_retry else 2
+                self.assertNotIn("trial_feedback", payload)
                 return {"actions":[{"type":"set_cart_quantity","line_id":payload["state"]["cart"][0]["line_id"],
-                                    "quantity":quantity}], "customer_reply":None}
+                                    "quantity":2}], "customer_reply":None}
 
-            def judge(run_id, role, instructions, payload, fields):
-                before_request({"model":batch_meter.review_model(role), "max_output_tokens":350})
+            def judge(run_id, role, instructions, payload, fields, **kwargs):
+                before_request({"model":batch_meter.review_model(role), "max_output_tokens":kwargs.get("max_output", 350)})
                 review.meter(run_id, role, receipt())
                 self.assertNotIn(correction, str(payload))
                 if role == "final_evaluator":
-                    self.assertEqual(set(fields), {"feedback","reason"})
+                    self.assertEqual(set(fields), {"feedback","reason","plan","label"})
                     self.assertEqual(payload["최초 판정 근거"], "수량 불일치")
-                    return {"feedback":correction, "reason":"주문 상태에서 확인한 수량을 수정할 수 있습니다."}
+                    line_id = payload["응대 시 주문 상태"]["cart"][0]["line_id"]
+                    return {"feedback":correction, "reason":"주문 상태에서 확인한 수량을 수정할 수 있습니다.",
+                            "plan":{"actions":[{"type":"set_cart_quantity","line_id":line_id,"quantity":1}],
+                                    "customer_reply":None}, "label":"수량_변경"}
                 self.assertEqual(set(fields), {"verdict","certain","reason"})
                 if run_id == str(rid):
                     return {"verdict":"실패", "certain":True, "reason":"수량 불일치"}
@@ -103,10 +103,10 @@ class AutomaticReviewTest(unittest.TestCase):
             from backend.app.review_feedback import read_approved
             with batch_meter.billed_job(job["id"]), patch.object(planner,"decide_order",side_effect=order) as actor, patch.object(review,"agent",side_effect=judge):
                 result = review.execute_case(review.Execution(id=rid, kind="quantity", text=text),spec_override=spec,bulk=True)
-            self.assertEqual(actor.call_count, 2)
+            self.assertEqual(actor.call_count, 1)
             self.assertEqual(result["status"], "실패")
             self.assertEqual(result["auto_retry"]["status"], "통과" if pass_retry else "실패")
-            self.assertEqual(automatic.latest()["job"]["spent"], 5 * batch_meter.price_nanodollars("gpt-6.2-sol", 100, 20, 0))
+            self.assertEqual(automatic.latest()["job"]["spent"], 4 * batch_meter.price_nanodollars("gpt-6.2-sol", 100, 20, 0))
             with closing(review.db()) as con, con:
                 con.execute("UPDATE auto_jobs SET state='완료' WHERE id=?", (job["id"],))
             approved = [sample for sample in read_approved() if sample["text"] == text]
@@ -122,7 +122,6 @@ class AutomaticReviewTest(unittest.TestCase):
                 self.assertEqual(pending[0]["attention"]["label"], "재평가 실패")
 
     def test_attention_queue_separates_ambiguity_unsafe_correction_and_execution_error(self):
-        from backend.app.review_feedback import trial_feedback
         from urllib.error import URLError
 
         items = review.get_menus()["items"]
@@ -138,11 +137,9 @@ class AutomaticReviewTest(unittest.TestCase):
                 spec = review.case_spec("quantity", items)
 
                 def actor(turn):
-                    if trial_feedback():
-                        return {"source":"unavailable", "actions":[]}
                     return {"source":"openai", "actions":[], "customer_reply":"어떤 도움이 필요하세요?"}
 
-                def agent(run_id, role, instructions, payload, fields):
+                def agent(run_id, role, instructions, payload, fields, **kwargs):
                     if role == "supervisor":
                         self.assertNotIn("feedback", fields)
                         return {"verdict":"검토" if scenario == "ambiguous" else "실패",
@@ -151,7 +148,9 @@ class AutomaticReviewTest(unittest.TestCase):
                     if scenario == "provider_error":
                         raise URLError("temporary")
                     return {"feedback":None if scenario == "human" else "수량을 한 잔으로 줄이세요.",
-                            "reason":"주문 상태를 확인하세요."}
+                            "reason":"주문 상태를 확인하세요.", "label":"수량_변경",
+                            "plan":{"actions":[{"type":"set_cart_quantity","line_id":"missing","quantity":1}],
+                                    "customer_reply":None}}
 
                 with patch.object(review,"assistant_turn",side_effect=actor), patch.object(review,"agent",side_effect=agent) as ai:
                     review.execute_case(review.Execution(id=rid,kind="quantity",text="한 잔만 남겨주세요 " + scenario),spec_override=spec)
@@ -161,7 +160,7 @@ class AutomaticReviewTest(unittest.TestCase):
                 self.assertEqual(ai.call_count, 1 if scenario == "ambiguous" else 2)
                 if scenario == "execution_error":
                     self.assertEqual(row["detail"]["suggested_feedback"], "수량을 한 잔으로 줄이세요.")
-                    self.assertNotIn(row["auto_retry"]["id"], rows)
+                    self.assertNotIn("auto_retry", row)
                 else:
                     self.assertNotIn("auto_retry", row)
 
@@ -177,26 +176,29 @@ class AutomaticReviewTest(unittest.TestCase):
             con.execute("INSERT INTO kiosk_runs(id,kind,text,status,detail) VALUES (?,?,?,?,?)",
                         (str(original),"quantity",text,"실패",review.encode(detail)))
 
-        def agent(run_id, role, instructions, payload, fields):
+        def agent(run_id, role, instructions, payload, fields, **kwargs):
             if role == "final_evaluator":
                 self.assertEqual(payload["실제"]["message"], detail["message"])
-                return {"feedback":"현재 커피 수량을 최종 한 잔으로 바꾸세요.", "reason":"주문 상태로 확인했습니다."}
-            return {"verdict":"실패", "certain":True, "reason":"수량이 변경되지 않았습니다."}
+                line_id = payload["응대 시 주문 상태"]["cart"][0]["line_id"]
+                return {"feedback":"현재 커피 수량을 최종 한 잔으로 바꾸세요.", "reason":"주문 상태로 확인했습니다.",
+                        "plan":{"actions":[{"type":"set_cart_quantity","line_id":line_id,"quantity":1}],
+                                "customer_reply":None}, "label":"수량_변경"}
+            return {"verdict":"실패", "certain":True, "reason":"재실행 응대 문구가 요청과 다릅니다."}
 
         with patch.object(review,"agent",side_effect=agent), patch.object(review,"assistant_turn",return_value={"source":"unavailable"}) as actor:
             result = review.execute(review.Execution(id=uuid4(),kind=review.OPEN_KIND,parent=original,evaluate_saved=True))
-        actor.assert_called_once()
+        actor.assert_not_called()
         pending = review.dashboard("평가 대기")["runs"]
         self.assertEqual([row["id"] for row in pending], [result["id"]])
         row = pending[0]
         self.assertEqual(row["stage_times"]["action"]["basis"], "reused")
         self.assertEqual(row["detail"]["suggested_feedback"], "현재 커피 수량을 최종 한 잔으로 바꾸세요.")
-        self.assertEqual(row["attention"]["label"], "교정 실행 실패")
+        self.assertEqual(row["attention"]["label"], "재평가 실패")
 
     def test_final_evaluator_does_not_accept_a_repeated_verdict_as_correction(self):
         detail = {"reason": "수량이 반영되지 않았습니다.", "mismatch": ["cart"]}
         with patch.object(review, "agent", return_value={"feedback": "수량이 반영되지 않았습니다", "reason": "실패"}):
-            review.request_final_feedback(str(uuid4()), detail, {})
+            review.request_final_feedback(str(uuid4()), detail, {}, [], {"turn":{"categories":["전체"]}}, "어떻게 해요?")
         self.assertNotIn("suggested_feedback", detail)
         self.assertEqual(detail["followup"]["label"], "교정 보류")
 

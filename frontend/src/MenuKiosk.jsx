@@ -126,7 +126,7 @@ export default function MenuKiosk({
     </main>
     <section className="mk-cart" aria-label="주문 목록">
       {!selectedItem && guide}
-      <div className="mk-cart-heading"><div><strong>주문 목록 · {count}개</strong></div><div><button className="mk-cart-help" aria-expanded={compactHelp} onClick={() => setCompactHelp(!compactHelp)}>도움말</button><button className="mk-clear" disabled={!cart.length} onClick={onClear}>전체 삭제</button></div></div>
+      <div className="mk-cart-heading"><div><strong>주문 목록 · {count}개</strong></div><div><button className="mk-cart-help" aria-expanded={compactHelp} onClick={() => setCompactHelp(!compactHelp)}>도움말</button><button className="mk-clear" disabled={!cart.length} onClick={onClear}>{CONTROL_LABELS.clear_cart}</button></div></div>
       {compactHelp && <p className="mk-cart-tip">수량을 바꾸거나 주문 확인을 눌러주세요.</p>}
       <div className="mk-cart-layout">
         <div className="mk-cart-list" ref={cartList}>{!cart.length ? <p className="mk-empty">담은 메뉴가 없어요.</p> : cart.map((item) => {

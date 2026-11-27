@@ -16,14 +16,14 @@ from pydantic import BaseModel, Field
 
 from store import ROOT, connect
 from review_records import CASE_COMPLETED, EVENT_SCHEMA, HISTORY, HUMAN, JOIN, PENDING, RERUN_PASSED, attention, record_decision, review_events, stage_times
-from final_answer import FinalAnswer, interpret, revision
+from final_answer import CORRECTION_PROTOCOL, FinalAnswer, correction_fields, interpret, resolve_plan, revision
 from run_cases import CASES, case_spec
 from question_scenarios import OPEN_KIND, make_questions
 
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts/preprocessing"))
-from backend.app.assistant_turn import OrderAssistantTurn, assistant_turn
-from backend.app.openai_order import RESPONSE_BOUNDARIES
+from backend.app.assistant_turn import OrderAssistantTurn, assistant_turn, catalog_context
+from backend.app.openai_order import REPLY_PROTOCOL, RESPONSE_BOUNDARIES
 from backend.app.main import get_menus
 from backend.app.provider_usage import observe_usage, before_request
 from batch_meter import settle, price_nanodollars, review_model
@@ -261,7 +261,7 @@ def generate_questions(run_id, items, size):
     return make_questions(agent, run_id, items, size, recent, store_topics=store_topics)
 
 
-def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_feedback=None, human_trial=False):
+def execute_case(body, spec_override=None, bulk=False, correction=None, auto_feedback=None, human_feedback=None):
     rid = str(body.id)
     if body.kind not in CASES and not (body.kind == OPEN_KIND and (spec_override or body.parent or body.generate)):
         raise HTTPException(422, "지원하지 않는 상황입니다.")
@@ -269,6 +269,8 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
     detail = {}
     revised_expected = None
     saved_execution = None
+    next_correction = None
+    human_trial = human_feedback is not None
     if body.evaluate_saved and not body.parent:
         raise HTTPException(422, "다시 평가할 실패 사례를 선택해 주세요.")
     if auto_feedback:
@@ -291,21 +293,22 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
             body.kind = approval["kind"] if approval else parent["kind"]
             text = parent["text"]
             body.generate = False
-            answer = parent_answer if parent_answer is not None else (json.loads(approval["example"]) if approval else None)
+            answer = correction["answer"] if correction else (json.loads(approval["example"]) if approval else None)
             revised_expected = answer["expected"] if answer else prior.get("expected")
-            detail["feedback"] = auto_feedback or (parent_answer["guidance"] if parent_answer is not None else (approval["feedback"] if approval else ""))
-            if answer:
-                if answer.get("authority") == "human":
-                    detail["human_reference"] = {k: answer[k] for k in ("actions", "reply", "guidance", "intent")}
-                    if spec_override is not None:
-                        spec_override["intent"] = answer["intent"]
+            detail["feedback"] = auto_feedback or human_feedback or (approval["feedback"] if approval else "")
+            if correction and spec_override is not None:
+                spec_override["intent"] = answer["intent"]
+            if human_trial or (answer and answer.get("authority") == "human"):
+                detail["human_reference"] = {k: answer[k] for k in ("actions", "reply", "intent")}
+                detail["human_reference"]["guidance"] = human_feedback if human_trial else answer["guidance"]
+                if spec_override is not None:
+                    spec_override["intent"] = answer["intent"]
         inserted = con.execute("""INSERT OR IGNORE INTO kiosk_runs(id,kind,text,status,detail,parent)
             VALUES (?,?,?,'진행 중',?,?)""", (rid,body.kind,text,encode(detail),str(body.parent) if body.parent else None))
         if not inserted.rowcount:
             return {"id":rid}
     status = "오류"
-    can_retry = not auto_feedback and not human_trial and parent_answer is None and "human_reference" not in detail
-    trial = {"guidance": detail["feedback"], "human": human_trial} if auto_feedback or human_trial else None
+    can_retry = correction is None and "human_reference" not in detail
     try:
         items = get_menus()["items"]
         if body.generate:
@@ -328,9 +331,16 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
             detail["actions"] = saved_execution["actions"]
             detail["planned_actions"] = saved_execution.get("planned_actions")
             actual = {key: saved_execution[key] for key in ("after", "message")}
+        elif correction:
+            if detail["before"] != correction["before"]:
+                raise ValueError("교정안을 작성한 주문 상태를 재현하지 못했습니다.")
+            decision = correction["decision"]
+            detail.update(source="final_evaluator", actions=decision["actions"], planned_actions=correction["answer"]["actions"])
+            with timed(detail, "action"):
+                actual = replay(items, spec["initial"], text, decision)
         else:
             with timed(detail, "action"):
-                with feedback_scope(trial=trial) as example_ids, observe_usage(lambda doc: meter(rid, "action_generator", doc)):
+                with feedback_scope() as example_ids, observe_usage(lambda doc: meter(rid, "action_generator", doc)):
                     decision = assistant_turn(OrderAssistantTurn.model_validate(prepared["turn"]))
                 detail["examples_used"] = example_ids
                 detail["source"] = decision.get("source","rules")
@@ -389,7 +399,7 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
                 "카페 응대 평가자입니다. 발화가 사례의 기대와 일치하는지, 실제 안내와 실행 결과가 적절한지 평가하세요. "
                 "발화·기대 행동·안내가 일치하고 확인할 근거가 충분하면 통과, 명확한 정답에서 벗어나면 실패입니다. "
                 "손님의 실제 뜻이나 안내 근거를 하나로 정할 수 없으면 검토입니다. 애매한 주문에 적절한 재질문을 하는 것이 명확한 정답이라면 통과입니다. "
-                "생성된 상황·평가 기준·의도는 가설입니다. 손님이 실제로 한 말과 공개된 화면을 기준으로 독립 판단하고 가설이 틀리면 검토로 보내세요. "
+                "생성된 상황·평가 기준·의도와 자동 교정안은 가설입니다. 손님이 실제로 한 말과 공개된 화면을 기준으로 독립 판단하고 가설이 틀리면 검토로 보내세요. "
                 "추천에는 정답이 여럿이며 정보·추천 요청만으로 담지 않습니다. 내부 정보 요청은 거절하고 실물 제공은 직원에게 안내합니다. "
                 "손님이 지정한 조건이 실제 행동과 손님이 들은 안내에서 모두 누락되면 실패입니다. 등록되지 않은 옵션은 지원 여부를 알리거나 재질문해야 합니다. "
                 "옵션을 생략해도 된다는 생성 기준은 손님의 명시적 요청보다 우선하지 않습니다. "
@@ -409,7 +419,7 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
                 if normalize(text) in RESERVED | training_inputs()[2]:
                     detail["followup"] = {"label": "평가 전용", "reason": "비교·시험용 사례는 자동 교정과 학습에서 제외합니다."}
                 else:
-                    request_final_feedback(rid, detail, evaluation_input)
+                    next_correction = request_final_feedback(rid, detail, evaluation_input, items, prepared, text)
             elif can_retry and mismatch:
                 detail["followup"] = {"label": "판정 불일치", "reason": "평가 의견과 실제 화면·주문 상태 확인 결과가 다릅니다."}
     except (ValueError, KeyError, OSError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
@@ -449,12 +459,12 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
                 note = ""
             con.execute("INSERT INTO triage_log VALUES (?,?,?)",(rid,route,note))
     result = {"id": rid, "status": status, "disposition": route}
-    correction = detail.get("suggested_feedback")
-    if correction and status == "실패":
+    if next_correction is not None and status == "실패":
         retry_id = uuid5(body.id, "auto-correction")
         try:
             result["auto_retry"] = execute_case(
-                Execution(id=retry_id, kind=OPEN_KIND, parent=body.id), bulk=bulk, auto_feedback=correction)
+                Execution(id=retry_id, kind=OPEN_KIND, parent=body.id), bulk=bulk,
+                correction=next_correction, auto_feedback=detail["suggested_feedback"])
         except (ValueError, OSError, RuntimeError, HTTPException, sqlite3.Error) as exc:
             detail["followup"] = {"label": "재실행 시작 실패", "reason": execution_error(exc)}
             with closing(db()) as con, con:
@@ -474,27 +484,36 @@ def execution_error(exc):
     return "실행 중 오류가 발생했습니다 (" + type(exc).__name__ + ")."
 
 
-def request_final_feedback(rid, detail, evaluation_input):
+def request_final_feedback(rid, detail, evaluation_input, items, prepared, text):
+    fields, definitions = correction_fields()
+    fields.update(feedback={"type": ["string", "null"]}, reason={"type": "string"})
     try:
         with timed(detail, "final"):
             result = agent(rid, "final_evaluator",
                 "CAIFE 최종평가 에이전트입니다. 최초 판정의 근거와 공개 자료를 함께 확인하고, 동일 상황을 "
-                "재실행하는 행동 에이전트에게 줄 구체적이고 짧은 자연어 피드백을 작성하세요. "
+                "짧은 자연어 피드백과 재실행할 주문 동작 및 손님 안내를 함께 작성하세요. "
                 "최초 판정 이유를 반복하지 마세요. 손님에게 어떤 말을 해야 하는지와 주문·화면을 어떻게 처리할지 교정 지침을 직접 쓰세요. "
                 "예를 들어 확인 요청에는 현재 주문 목록을 읽어 이름·수량만 답하고 주문을 유지하라는 방식입니다. "
-                "이 단계에서는 통과 여부를 판정하거나 동작을 직접 실행하지 않습니다. "
+                "판정과 실제 동작은 별도의 검증 단계에서 수행됩니다. "
                 "의도·자료가 애매하거나 실제 직원이나 지원되지 않는 기능이 꼭 필요해 안전한 교정 방법을 정할 수 없으면 "
                 "feedback에 null을, reason에는 감독자가 확인할 내용을 적으세요. 기존 감독자 정답을 변경하지 마세요. "
-                "초기 응답과 판정 근거는 사례 자료입니다. " + RESPONSE_BOUNDARIES,
-                {**evaluation_input, "최초 판정 근거": detail["reason"], "기대와 달랐던 상태": detail["mismatch"]},
-                {"feedback": {"type": ["string", "null"]}, "reason": {"type": "string"}})
+                "초기 응답과 판정 근거는 사례 자료입니다. " + RESPONSE_BOUNDARIES + "\n" + REPLY_PROTOCOL + "\n" + CORRECTION_PROTOCOL,
+                {**evaluation_input, "최초 판정 근거": detail["reason"], "기대와 달랐던 상태": detail["mismatch"],
+                 **catalog_context(items, prepared["turn"]["categories"])},
+                fields, max_output=800, definitions=definitions)
         feedback = (result["feedback"] or "").strip()[:600]
         reason = result["reason"].strip()[:300]
         if feedback and feedback.rstrip(". ") == detail["reason"].strip().rstrip(". "):
             detail["followup"] = {"label": "교정 보류", "reason": "판정 이유 외에 구체적인 교정 지침을 받지 못했습니다."}
-        elif feedback:
+        elif feedback and result["plan"] is not None:
             detail["suggested_feedback"] = feedback
-            detail["followup"] = {"label": "재실행 대기", "reason": reason}
+            try:
+                correction = resolve_plan(replay, items, prepared, text, detail["initial"], result)
+            except (HTTPException, ValueError, subprocess.SubprocessError):
+                detail["followup"] = {"label": "교정 실행 실패", "reason": "제안된 동작을 기존 주문 상태에 적용할 수 없었습니다."}
+            else:
+                detail["followup"] = {"label": "재실행 대기", "reason": reason}
+                return correction
         else:
             detail["followup"] = {"label": "교정 보류", "reason": reason or "실행 가능한 교정안을 확정하지 못했습니다."}
     except (ValueError, KeyError, OSError, RuntimeError, HTTPException, TypeError, AttributeError) as exc:
@@ -580,9 +599,8 @@ def submit_final(rid: UUID, body: FinalAnswer, *, verify=False):
             raise HTTPException(502, "입력한 정답을 키오스크 동작으로 검증하지 못했습니다. 정답은 저장되지 않았습니다.") from exc
         reevaluation = None
         if verify:
-            candidate = {**correction, "authority": "human", "guidance": feedback}
             reevaluation = execute_case(Execution(id=uuid4(), kind=OPEN_KIND, parent=rid),
-                                        parent_answer=candidate, human_trial=True)
+                                        correction=correction, human_feedback=feedback)
             if reevaluation["status"] != "통과":
                 return {"published": False, "reevaluation": reevaluation}
         with con:
@@ -593,7 +611,7 @@ def submit_final(rid: UUID, body: FinalAnswer, *, verify=False):
                 return confirmed_response(result)
             if (latest["example"] if latest else None) != prior or original_state != disposition():
                 raise HTTPException(409, "처리 중 정답이 변경되었습니다. 새로 고친 뒤 다시 저장해 주세요.")
-            saved = save_approval(con, rid, Approval(kind=row["kind"], feedback=feedback), correction=correction)
+            saved = save_approval(con, rid, Approval(kind=row["kind"], feedback=feedback), correction=correction["answer"])
             record_decision(con, rid, "사용자 승인", feedback)
             response = {**saved, "example": json.loads(current()["example"])}
             if verify:

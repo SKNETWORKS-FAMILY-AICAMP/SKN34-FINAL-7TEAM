@@ -104,15 +104,17 @@ class FeedbackTest(unittest.TestCase):
         def plan(quantity):
             action = {"type":"set_cart_quantity","line_id":self.prepared["turn"]["state"]["cart"][0]["line_id"],"quantity":quantity}
             return {"actions":[action],"customer_reply":None}
+        verdict = "실패"
         def agent(run_id, role, instructions, payload, fields, **kwargs):
             if run_id.startswith("final:"):
                 return {"plan":plan(3),"label":"수량_변경","clarification":""}
             self.assertEqual(payload["감독 확정 정답"]["guidance"],feedback)
-            return {"verdict":"통과","certain":True,"reason":"검증"}
+            self.assertEqual(payload["실제"]["after"]["cart"][0]["quantity"],3)
+            return {"verdict":verdict,"certain":True,"reason":"검증"}
         body = review.FinalAnswer(feedback=feedback)
         with patch.object(review,"agent",side_effect=agent), patch.object(planner,"decide_order",return_value=plan(1)) as actor:
             failed = review.submit_final_and_evaluate(self.rid,body)
-            self.assertEqual(actor.call_args.args[1]["trial_feedback"], {"guidance": feedback, "human": True})
+            actor.assert_not_called()
         self.assertEqual(failed["reevaluation"]["status"],"실패")
         self.assertFalse(failed["published"])
         self.assertEqual(read_approved(), [])
@@ -120,11 +122,12 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual([run["id"] for run in pending], [str(self.rid)])
         self.assertEqual(pending[0]["human_retry"]["id"], failed["reevaluation"]["id"])
 
+        verdict = "통과"
         with patch.object(review,"agent",side_effect=agent) as judge, patch.object(planner,"decide_order",return_value=plan(3)) as actor:
             result = review.submit_final_and_evaluate(self.rid,body)
             repeat = review.submit_final_and_evaluate(self.rid,body)
             self.assertEqual(judge.call_count,2)
-            self.assertEqual(actor.call_count,1)
+            actor.assert_not_called()
         self.assertEqual(result["reevaluation"]["id"], repeat["reevaluation"]["id"])
         self.assertTrue(result["published"])
         self.assertEqual(result["reevaluation"]["status"],"통과")
