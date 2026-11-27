@@ -100,12 +100,12 @@ class OrderRunTest(unittest.TestCase):
             review.meter(rid,role,{"id":str(uuid4()),"usage":{"input_tokens":4,"output_tokens":1,"total_tokens":5}})
             if role == "question_generator":
                 if "utterances" in fields:
-                    self.assertEqual(set(payload), {"질문 수","최근 상황"})
+                    self.assertEqual(payload["발화별 범위"], ["cafe"])
                     return {"utterances":[{"situation":"가족과 주문 수량 조정","text":"좀 전에 담은 아아 최종 한 잔만 남겨주오"}],
                             "generation_receipt":{"response_id":"utterance","model":"offline"}}
                 n=next(row[0] for row in payload["참고 메뉴"] if row[1]=="아메리카노" and row[2]=="ICE")
                 return {"annotations":[{"number":1,"preserve_state":False,
-                    "rubric":"한 잔을 남긴다","label":"수량_변경","initial":[{"menu":n,"quantity":2,"options":[]}],
+                    "rubric":"한 잔을 남긴다","scope":"cafe","label":"수량_변경","initial":[{"menu":n,"quantity":2,"options":[]}],
                     "expected":[{"menu":n,"quantity":1,"options":[]}]}],
                     "generation_receipt":{"response_id":"fixture","model":"offline"}}
             return {"verdict":"통과","certain":True,"reason":"안내 검토"}

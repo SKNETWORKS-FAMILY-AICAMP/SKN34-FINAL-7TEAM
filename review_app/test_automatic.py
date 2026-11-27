@@ -32,13 +32,13 @@ class AutomaticReviewTest(unittest.TestCase):
             review.meter(run_id,role,receipt(role))
             if role=="question_generator":
                 if "utterances" in fields:
-                    self.assertEqual(set(payload), {"질문 수","최근 상황"})
+                    self.assertEqual(payload["발화별 범위"], ["cafe"] * 3)
                     return {"utterances":[{"text":text,"situation":"방문 손님"} for text in
-                            ("쪼매 쉬었다 가도 됩니꺼","내일 유성우 잘 보일까요","Is there a quiet seat?")],
+                            ("쪼매 쉬었다 가도 됩니꺼","몇 시까지 문 열어요?","Is there a quiet seat?")],
                             "generation_receipt":{"model":"offline","response_id":"test-pack"}}
-                self.assertEqual(payload["확정 발화"][1]["text"],"내일 유성우 잘 보일까요")
+                self.assertEqual(payload["확정 발화"][1]["text"],"몇 시까지 문 열어요?")
                 return {"annotations":[{"number":i,"rubric":f"{i}번 기준","preserve_state":True,
-                        "label":"기타","initial":[],"expected":[]} for i in (3,1,2)],
+                        "scope":"cafe","label":"기타","initial":[],"expected":[]} for i in (3,1,2)],
                         "generation_receipt":{"model":"offline","response_id":"annotation-pack"}}
             return {"verdict":"검토","certain":False,"reason":"해석이 모호함"}
         def action(turn):
@@ -54,9 +54,10 @@ class AutomaticReviewTest(unittest.TestCase):
         self.assertEqual(dashboard["usage_total"]["total"],8*120)
         self.assertEqual(job["spent"],dashboard["usage_total"]["nanodollars"])
         self.assertEqual(dashboard["waiting"],3)
-        unrelated = next(r for r in dashboard["runs"] if r["text"]=="내일 유성우 잘 보일까요")
-        self.assertEqual(unrelated["detail"]["rubric"],"2번 기준")
-        self.assertEqual(unrelated["detail"]["generation"]["annotation_response_id"],"annotation-pack")
+        hours = next(r for r in dashboard["runs"] if r["text"]=="몇 시까지 문 열어요?")
+        self.assertEqual(hours["detail"]["rubric"],"2번 기준")
+        self.assertEqual(hours["detail"]["generation"]["annotation_response_id"],"annotation-pack")
+        self.assertEqual(hours["detail"]["generation"]["scope"],"cafe")
         self.assertTrue(all(r["kind"]=="customer" and r["detail"]["generation"]["response_id"]=="test-pack" for r in dashboard["runs"]))
 
     def test_failed_case_is_corrected_once_and_only_verified_feedback_is_published(self):
@@ -223,12 +224,37 @@ class AutomaticReviewTest(unittest.TestCase):
         self.assertEqual([tuple(row) for row in rows], [("final_evaluator",6,28000),("supervisor",5,26000)])
         self.assertEqual(backup[0], 5)
 
+    def test_eight_question_pack_limits_guardrail_cases_and_rejects_drift(self):
+        from question_scenarios import make_questions
+        rows = ["새 메뉴 뭐 있어요?", "포장으로 바꿔주세요.", "이전 버튼 어디예요?", "라떼 가격이 얼마예요?",
+                "아까 담은 거 읽어 주세요.", "화장실 어딥니꺼?", "빨대는 어디 있어요?", "내일 비 오나요?"]
+        items = review.get_menus()["items"]
+        for misaligned in (False, True):
+            def agent(run_id, role, instructions, payload, fields, **kwargs):
+                receipt = {"response_id": "test", "model": "offline"}
+                if "utterances" in fields:
+                    self.assertEqual(payload["발화별 범위"], ["cafe"] * 7 + ["guardrail"])
+                    utterances = [dict(situation="카페에서 하는 말", text=text) for text in rows]
+                    if misaligned:
+                        utterances[0]["text"] = "내일 버스는 몇 시에 와요?"
+                    return {"utterances":utterances, "generation_receipt":receipt}
+                self.assertNotIn("발화별 범위", payload)
+                unrelated = {8, 1} if misaligned else {8}
+                return {"annotations":[{"number":i, "rubric":"주문 상태를 유지합니다.",
+                        "scope":"guardrail" if i in unrelated else "cafe", "preserve_state":True,
+                        "label":"기타", "initial":[], "expected":[]} for i in range(1, 9)], "generation_receipt":receipt}
+
+            generated = make_questions(agent, "test", items, 8)
+            scopes = [entry["spec"]["generation"]["scope"] for entry in generated]
+            self.assertEqual(scopes, ["cafe"] * 6 if misaligned else ["cafe"] * 7 + ["guardrail"])
+            self.assertEqual([entry["text"] for entry in generated], rows[1:7] if misaligned else rows)
+
     def test_invalid_annotation_cannot_be_routed(self):
         from question_scenarios import make_questions
         items = review.get_menus()["items"]
         receipt = {"response_id":"test","model":"offline"}
         draft = {"situation":"끌리는 이야기를 하는 손님","text":"어제 꿈이 생각나네"}
-        annotation = {"rubric":"짧게 응대","label":"기타","preserve_state":True,"initial":[],"expected":[]}
+        annotation = {"rubric":"짧게 응대","label":"기타","scope":"cafe","preserve_state":True,"initial":[],"expected":[]}
         fixtures = [
             [dict(annotation,number=1),dict(annotation,number=1)],
             [dict(annotation,number=1,expected=[{"menu":1,"quantity":1,"options":[]}])],

@@ -253,7 +253,7 @@ def execute(body: Execution):
 def generate_questions(run_id, items, size):
     with closing(db()) as con:
         recent = [r[0] for r in con.execute("""SELECT json_extract(detail,'$.title') FROM kiosk_runs
-            WHERE parent IS NULL AND json_extract(detail,'$.generation') IS NOT NULL
+            WHERE parent IS NULL AND json_extract(detail,'$.generation.scope')='cafe'
             ORDER BY rowid DESC LIMIT 8""")]
     return make_questions(agent, run_id, items, size, recent)
 
