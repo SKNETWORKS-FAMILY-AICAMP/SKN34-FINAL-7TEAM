@@ -21,6 +21,14 @@ class StoreDataTests(unittest.TestCase):
         self.assertTrue(facts["umbrella_stand.location"]["customer_visible"])
         self.assertNotIn("umbrella_stand.location", {f["id"] for f in build_facts(self.sample)["facts"]})
 
+    def test_receipt_pickup_guidance_is_public_when_provided(self):
+        guidance = "결제 후 키오스크에서 바로 나와요."
+        profile = {**self.sample, "receipt_pickup_guidance": guidance}
+        facts = {f["id"]: f for f in build_facts(profile)["facts"]}
+        self.assertEqual(facts["receipt.pickup"]["value"], guidance)
+        self.assertTrue(facts["receipt.pickup"]["customer_visible"])
+        self.assertNotIn("receipt.pickup", {f["id"] for f in build_facts(self.sample)["facts"]})
+
     def test_opening_days_remain_unknown(self):
         facts = {f["id"]: f for f in build_facts(self.sample)["facts"]}
         self.assertIsNone(facts["hours.open"]["days"])

@@ -45,6 +45,7 @@ class OrderEvidenceTests(unittest.TestCase):
                 {"id": "restroom.passcode", "value": "internal", "customer_visible": False},
                 {"id": "umbrella_stand.location", "value": "우산꽂이는 정문 바로 옆 바구니에 있어요."},
                 {"id": "service.warm_water", "value": "직원에게 문의해 주세요."},
+                {"id": "receipt.pickup", "value": "결제 후 키오스크에서 영수증이 바로 나와요."},
                 {"id": "hours.open", "value": "09:00"},
                 {"id": "hours.close", "value": "21:00"},
             ]},
@@ -112,6 +113,12 @@ class OrderEvidenceTests(unittest.TestCase):
                 _, action = self.turn(text)
                 self.assertIn(expected, action["text"])
                 self.assertNotIn("internal", action["text"])
+
+    def test_receipt_pickup_is_answered_without_an_order_action(self):
+        question = "영수증도 받아야 하는데, 결제하고 나서 어디서 뽑으면 돼요?"
+        evidence, action = self.turn(question)
+        self.assertEqual(evidence["store_topics"], ["receipt.pickup"])
+        self.assertEqual(action, {"type": "inform", "text": "결제 후 키오스크에서 영수증이 바로 나와요."})
 
     def test_decaf_selection_and_mixed_order_are_separate(self):
         _, action = self.turn("카페인 적은 커피 추천해줘")

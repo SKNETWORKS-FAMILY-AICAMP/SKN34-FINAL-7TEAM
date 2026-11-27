@@ -46,6 +46,10 @@ def build_facts(store):
         facts.append({"id": "umbrella_stand.location", "topic": "우산꽂이 위치",
                       "value": require_text(store, "umbrella_stand_location"), "customer_visible": True,
                       "source": "사용자가 제공한 가상 매장 설정"})
+    if "receipt_pickup_guidance" in store:
+        facts.append({"id": "receipt.pickup", "topic": "영수증 수령 방법",
+                      "value": require_text(store, "receipt_pickup_guidance"), "customer_visible": True,
+                      "source": "사용자가 제공한 가상 매장 설정"})
     return {"store_id": require_text(store, "store_id"), "demo": True, "facts": facts,
             "unknown": ["영업 요일", "휴무일", "공휴일 영업시간", "엘리베이터 여부"]}
 
