@@ -164,6 +164,65 @@ class AutomaticReviewTest(unittest.TestCase):
                 else:
                     self.assertNotIn("auto_retry", row)
 
+    def test_saved_failure_generates_feedback_without_repeating_original_action(self):
+        items = review.get_menus()["items"]
+        spec = review.case_spec("quantity", items)
+        text = "아까 주문한 거 한 잔만 남겨 주오."
+        prepared = review.replay(items, spec["initial"], text)
+        detail = {**spec, "before":prepared["before"], "after":prepared["before"],
+                  "message":"직원에게 문의해 주세요.", "actions":[]}
+        original = uuid4()
+        with closing(review.db()) as con, con:
+            con.execute("INSERT INTO kiosk_runs(id,kind,text,status,detail) VALUES (?,?,?,?,?)",
+                        (str(original),"quantity",text,"실패",review.encode(detail)))
+
+        def agent(run_id, role, instructions, payload, fields):
+            if role == "final_evaluator":
+                self.assertEqual(payload["실제"]["message"], detail["message"])
+                return {"feedback":"현재 커피 수량을 최종 한 잔으로 바꾸세요.", "reason":"주문 상태로 확인했습니다."}
+            return {"verdict":"실패", "certain":True, "reason":"수량이 변경되지 않았습니다."}
+
+        with patch.object(review,"agent",side_effect=agent), patch.object(review,"assistant_turn",return_value={"source":"unavailable"}) as actor:
+            result = review.execute(review.Execution(id=uuid4(),kind=review.OPEN_KIND,parent=original,evaluate_saved=True))
+        actor.assert_called_once()
+        pending = review.dashboard("평가 대기")["runs"]
+        self.assertEqual([row["id"] for row in pending], [result["id"]])
+        row = pending[0]
+        self.assertEqual(row["stage_times"]["action"]["basis"], "reused")
+        self.assertEqual(row["detail"]["suggested_feedback"], "현재 커피 수량을 최종 한 잔으로 바꾸세요.")
+        self.assertEqual(row["attention"]["label"], "교정 실행 실패")
+
+    def test_final_evaluator_does_not_accept_a_repeated_verdict_as_correction(self):
+        detail = {"reason": "수량이 반영되지 않았습니다.", "mismatch": ["cart"]}
+        with patch.object(review, "agent", return_value={"feedback": "수량이 반영되지 않았습니다", "reason": "실패"}):
+            review.request_final_feedback(str(uuid4()), detail, {})
+        self.assertNotIn("suggested_feedback", detail)
+        self.assertEqual(detail["followup"]["label"], "교정 보류")
+
+    def test_legacy_usage_database_keeps_receipts_and_records_final_evaluator(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy-receipts-test.sqlite3"
+            with closing(sqlite3.connect(path)) as con, con:
+                con.executescript("""CREATE TABLE review_gpt_usage(
+                    response_id TEXT PRIMARY KEY, run_id TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK(role IN ('question_generator','action_generator','supervisor')),
+                    input_tokens INTEGER, output_tokens INTEGER, total_tokens INTEGER, recorded_at TEXT);
+                    INSERT INTO review_gpt_usage VALUES ('old','previous','supervisor',3,2,5,'2026-11-26 10:00:00');
+                    CREATE TABLE review_gpt_prices(response_id TEXT PRIMARY KEY, model TEXT, cached_input INTEGER, nanodollars INTEGER);
+                    INSERT INTO review_gpt_prices VALUES ('old','gpt-6.2-sol',0,26000);""")
+            with patch.object(store, "DB_PATH", path):
+                for _ in range(2):
+                    review.meter("retry", "final_evaluator", {"id":"new","model":"gpt-6.2-sol",
+                                 "usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}})
+                with closing(review.db()) as con:
+                    rows = con.execute("""SELECT u.role,u.total_tokens,p.nanodollars FROM review_gpt_usage u
+                        JOIN review_gpt_prices p USING(response_id) ORDER BY u.role""").fetchall()
+                    backup = con.execute("SELECT total_tokens FROM review_gpt_usage_legacy WHERE response_id='old'").fetchone()
+        self.assertEqual([tuple(row) for row in rows], [("final_evaluator",6,28000),("supervisor",5,26000)])
+        self.assertEqual(backup[0], 5)
+
     def test_invalid_annotation_cannot_be_routed(self):
         from question_scenarios import make_questions
         items = review.get_menus()["items"]

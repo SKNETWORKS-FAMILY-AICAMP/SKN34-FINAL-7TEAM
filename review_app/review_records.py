@@ -32,7 +32,11 @@ CASE_COMPLETED = """(r.status IN ('실패','검토','오류') AND EXISTS (
        OR (decision.disposition IS NULL AND approval.run_id IS NOT NULL)
        OR json_extract(approval.example, '$.authority')='human'
 ))"""
-PENDING = f"(r.status IN ('실패','검토','오류') AND NOT {HUMAN} AND NOT {CASE_COMPLETED} AND json_extract(r.detail, '$.trial_kind') IS NULL)"
+PENDING = f"""(r.status IN ('실패','검토','오류') AND NOT {HUMAN} AND NOT {CASE_COMPLETED}
+    AND json_extract(r.detail, '$.trial_kind') IS NULL
+    AND NOT EXISTS (SELECT 1 FROM kiosk_runs revised
+        WHERE revised.parent=r.id AND revised.status<>'진행 중'
+        AND json_extract(revised.detail, '$.reused_action')=1))"""
 HISTORY = f"(r.status='통과' OR {HUMAN} OR {CASE_COMPLETED})"
 EVENT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS supervisor_reviews(
@@ -117,7 +121,10 @@ def stage_times(run, receipts):
         interval("question", run["started_epoch"], generated)
         if "question" not in times:
             times["question"] = {"basis":"batch_unknown" if generation else "provided"}
-    interval("action", generated if generated is not None else run["started_epoch"], acted)
+    if detail.get("reused_action"):
+        times["action"] = {"basis":"reused"}
+    else:
+        interval("action", generated if generated is not None else run["started_epoch"], acted)
     interval("evaluation", acted, judged)
     interval("final", judged, receipts.get("final_evaluator"))
     if run["status"]=="오류" and "after" not in detail and judged is None and "evaluation" not in measured:

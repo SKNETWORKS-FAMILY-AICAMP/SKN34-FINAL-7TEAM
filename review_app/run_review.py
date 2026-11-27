@@ -31,6 +31,10 @@ from backend.app.review_feedback import feedback_scope
 from holdout import RESERVED
 
 router = APIRouter(prefix="/api/runs")
+GPT_USAGE_TABLE = """CREATE TABLE IF NOT EXISTS review_gpt_usage(
+ response_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, role TEXT NOT NULL,
+ input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, total_tokens INTEGER NOT NULL,
+ recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);"""
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pending_model_updates(run_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS triage_log(
@@ -41,11 +45,7 @@ CREATE TABLE IF NOT EXISTS kiosk_runs(
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL,
  detail TEXT NOT NULL, parent TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS idx_kiosk_runs_parent ON kiosk_runs(parent);
-CREATE TABLE IF NOT EXISTS review_gpt_usage(
- response_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, role TEXT NOT NULL,
- input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, total_tokens INTEGER NOT NULL,
- recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-CREATE INDEX IF NOT EXISTS idx_reviews_usage_run ON review_gpt_usage(run_id);
+""" + GPT_USAGE_TABLE + """
 CREATE TABLE IF NOT EXISTS review_gpt_prices(
  response_id TEXT PRIMARY KEY, model TEXT NOT NULL, cached_input INTEGER, nanodollars INTEGER);
 CREATE TABLE IF NOT EXISTS run_approvals(
@@ -57,8 +57,27 @@ CREATE TABLE IF NOT EXISTS run_models(id INTEGER PRIMARY KEY, report TEXT NOT NU
 
 def db():
     con = connect()
-    con.executescript(SCHEMA + EVENT_SCHEMA)
-    return con
+    try:
+        con.executescript(SCHEMA + EVENT_SCHEMA)
+        if legacy_usage_roles(con):
+            with con:
+                con.execute("BEGIN IMMEDIATE")
+                if legacy_usage_roles(con):
+                    con.execute("ALTER TABLE review_gpt_usage RENAME TO review_gpt_usage_legacy")
+                    con.execute(GPT_USAGE_TABLE)
+                    con.execute("""INSERT INTO review_gpt_usage
+                        SELECT response_id,run_id,role,input_tokens,output_tokens,total_tokens,recorded_at
+                        FROM review_gpt_usage_legacy""")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_usage_by_run ON review_gpt_usage(run_id,role)")
+        return con
+    except BaseException:
+        con.close()
+        raise
+
+
+def legacy_usage_roles(con):
+    schema = con.execute("SELECT sql FROM sqlite_master WHERE name='review_gpt_usage'").fetchone()[0]
+    return "check(rolein(" in "".join(schema.lower().split()) and "final_evaluator" not in schema.lower()
 
 
 def encode(value):
@@ -71,6 +90,7 @@ class Execution(BaseModel):
     text: str = Field(default="", max_length=500)
     generate: bool = False
     parent: UUID | None = None
+    evaluate_saved: bool = False
 
 
 class ReviewNote(BaseModel):
@@ -100,8 +120,9 @@ def meter(run_id, role, document):
     if not all(type(n) is int and n >= 0 for n in numbers):
         raise ValueError("GPT 토큰 기록이 불완전합니다.")
     with closing(db()) as con, con:
-        inserted = con.execute("""INSERT OR IGNORE INTO review_gpt_usage
-            (response_id,run_id,role,input_tokens,output_tokens,total_tokens) VALUES (?,?,?,?,?,?)""",
+        inserted = con.execute("""INSERT INTO review_gpt_usage
+            (response_id,run_id,role,input_tokens,output_tokens,total_tokens) VALUES (?,?,?,?,?,?)
+            ON CONFLICT(response_id) DO NOTHING""",
                     (document["id"], run_id, role, *numbers))
         if inserted.rowcount:
             model = document.get("model") or review_model(role)
@@ -244,6 +265,9 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
     text = body.text.strip() or (CASES[body.kind][1] if body.kind in CASES else "")
     detail = {}
     revised_expected = None
+    saved_execution = None
+    if body.evaluate_saved and not body.parent:
+        raise HTTPException(422, "다시 평가할 실패 사례를 선택해 주세요.")
     if auto_feedback:
         detail.update(trial_kind="auto", feedback=auto_feedback)
     elif human_trial:
@@ -255,6 +279,10 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
                 raise HTTPException(404, "이전 실행을 찾지 못했습니다.")
             approval = con.execute("SELECT * FROM run_approvals WHERE run_id=?", (str(body.parent),)).fetchone()
             prior = json.loads(parent["detail"])
+            if body.evaluate_saved:
+                if parent["status"] != "실패" or not all(key in prior for key in ("initial", "before", "after", "message", "actions")):
+                    raise HTTPException(422, "재평가할 기존 응대 기록이 없습니다.")
+                saved_execution = prior
             if "initial" in prior:
                 spec_override = {k:prior[k] for k in ("initial","expected","names","example","intent","title","rubric","generation","preserve_state") if k in prior}
             body.kind = approval["kind"] if approval else parent["kind"]
@@ -289,17 +317,26 @@ def execute_case(body, spec_override=None, bulk=False, parent_answer=None, auto_
         detail["before"] = prepared["before"]
         if spec.get("preserve_state") and revised_expected is None:
             spec["expected"] = detail["expected"] = prepared["before"]
-        with timed(detail, "action"):
-            with feedback_scope(trial=trial) as example_ids, observe_usage(lambda doc: meter(rid, "action_generator", doc)):
-                decision = assistant_turn(OrderAssistantTurn.model_validate(prepared["turn"]))
-            detail["examples_used"] = example_ids
-            detail["source"] = decision.get("source","rules")
-            detail["actions"] = decision.get("actions", [])
-            if "planned_actions" in decision:
-                detail["planned_actions"] = decision["planned_actions"]
-            if detail["source"] != "openai":
-                raise ValueError("GPT 행동 응답을 받지 못했습니다. 리뷰 서비스의 API 설정과 연결 상태를 확인해 주세요.")
-            actual = replay(items, spec["initial"], text, decision)
+        if saved_execution is not None:
+            if detail["before"] != saved_execution["before"]:
+                raise ValueError("현재 메뉴 자료로 이전 주문 상태를 재현하지 못했습니다.")
+            detail["reused_action"] = True
+            detail["source"] = saved_execution.get("source", "recorded")
+            detail["actions"] = saved_execution["actions"]
+            detail["planned_actions"] = saved_execution.get("planned_actions")
+            actual = {key: saved_execution[key] for key in ("after", "message")}
+        else:
+            with timed(detail, "action"):
+                with feedback_scope(trial=trial) as example_ids, observe_usage(lambda doc: meter(rid, "action_generator", doc)):
+                    decision = assistant_turn(OrderAssistantTurn.model_validate(prepared["turn"]))
+                detail["examples_used"] = example_ids
+                detail["source"] = decision.get("source","rules")
+                detail["actions"] = decision.get("actions", [])
+                if "planned_actions" in decision:
+                    detail["planned_actions"] = decision["planned_actions"]
+                if detail["source"] != "openai":
+                    raise ValueError("GPT 행동 응답을 받지 못했습니다. 리뷰 서비스의 API 설정과 연결 상태를 확인해 주세요.")
+                actual = replay(items, spec["initial"], text, decision)
         detail.update(actual)
         affected = {r["id"] for r in actual["after"]["cart"]}
         detail["names"].update({i["id"]: i["name"] for i in items if i["id"] in affected})
@@ -439,6 +476,8 @@ def request_final_feedback(rid, detail, evaluation_input):
             result = agent(rid, "final_evaluator",
                 "CAIFE 최종평가 에이전트입니다. 최초 판정의 근거와 공개 자료를 함께 확인하고, 동일 상황을 "
                 "재실행하는 행동 에이전트에게 줄 구체적이고 짧은 자연어 피드백을 작성하세요. "
+                "최초 판정 이유를 반복하지 마세요. 손님에게 어떤 말을 해야 하는지와 주문·화면을 어떻게 처리할지 교정 지침을 직접 쓰세요. "
+                "예를 들어 확인 요청에는 현재 주문 목록을 읽어 이름·수량만 답하고 주문을 유지하라는 방식입니다. "
                 "이 단계에서는 통과 여부를 판정하거나 동작을 직접 실행하지 않습니다. "
                 "의도·자료가 애매하거나 실제 직원이나 지원되지 않는 기능이 꼭 필요해 안전한 교정 방법을 정할 수 없으면 "
                 "feedback에 null을, reason에는 감독자가 확인할 내용을 적으세요. 기존 감독자 정답을 변경하지 마세요. "
@@ -447,7 +486,9 @@ def request_final_feedback(rid, detail, evaluation_input):
                 {"feedback": {"type": ["string", "null"]}, "reason": {"type": "string"}})
         feedback = (result["feedback"] or "").strip()[:600]
         reason = result["reason"].strip()[:300]
-        if feedback:
+        if feedback and feedback.rstrip(". ") == detail["reason"].strip().rstrip(". "):
+            detail["followup"] = {"label": "교정 보류", "reason": "판정 이유 외에 구체적인 교정 지침을 받지 못했습니다."}
+        elif feedback:
             detail["suggested_feedback"] = feedback
             detail["followup"] = {"label": "재실행 대기", "reason": reason}
         else:

@@ -79,7 +79,7 @@ function showDetail() {
   const question=agentCard(root,'question-stage','질문 에이전트',timing(times.question));
   question.append(node('blockquote',r.text));
   block(question,'주문 상황',d.title??data.cases[r.kind]?.title);
-  const action=agentCard(root,'action-stage','행동 에이전트',timing(times.action));
+  const action=agentCard(root,'action-stage','행동 에이전트',d.reused_action?'기존 응대 재사용':timing(times.action));
   block(action,'실행한 행동',(d.actions??[]).map(a=>describeAction(a,names)).join(' → ')||(d.source==='openai' && d.message?'안내만 하였습니다.':'실행 기록 없음'));
   block(action,'손님에게 한 말',d.message);
   if(d.before) block(action,'주문 전',state(d.before,names));
@@ -92,7 +92,15 @@ function showDetail() {
   const final=agentCard(root,'final-stage','최종평가 에이전트',times.final?timing(times.final):'');
   const feedback=d.suggested_feedback??(d.trial_kind==='auto'?d.feedback:null);
   block(final,'교정 피드백',feedback);
-  if(r.attention) block(final,r.attention.label,r.attention.reason||'감독자가 확인해 주세요.');
+  if(r.attention && (d.followup||retry))block(final,r.attention.label,r.attention.reason||'감독자가 확인해 주세요.');
+  else if(needsReview(r)&&r.status==='검토')block(final,'판단 보류','평가 에이전트가 감독자의 확인이 필요하다고 판단했어요.');
+  else if(needsReview(r)&&r.status==='오류')block(final,'교정 미실행','응대가 완료되지 않았어요. 평가 카드에서 오류를 확인해 주세요.');
+  const canCorrectSaved=needsReview(r)&&r.status==='실패'&&!d.reused_action&&!feedback&&!times.final&&d.after;
+  if(canCorrectSaved){
+    block(final,'교정 미실행','이 사례에는 최종평가 에이전트가 작성한 피드백이 없어요.');
+    const correct=node('button','기존 응대에서 교정 피드백 만들기');correct.className='button';
+    correct.onclick=()=>start(r.id,false,true);final.append(correct);
+  }
   if(retry){
     block(final,'자동 재평가', [retry.status,retry.disposition].filter(Boolean).join(' · '));
     if(retry.actions && retry.after) block(final,'재실행 동작',retry.actions.map(a=>describeAction(a,retry.names??names)).join(' → ')||'안내만 하였습니다.');
@@ -256,10 +264,10 @@ async function task(fn,success){
  catch(e){el('notice').textContent=e.message;}
  finally{busy=false;document.querySelector('main').removeAttribute('inert');}
 }
-function start(parent=null, completedCase=false){
+function start(parent=null, completedCase=false, evaluateSaved=false){
   return task(async()=>{
     const id=crypto.randomUUID();
-    const result=await api('/api/runs',{id,kind:el('scenario').value,text:el('utterance').value,generate:el('generate').checked,parent});
+    const result=await api('/api/runs',{id,kind:el('scenario').value,text:el('utterance').value,generate:el('generate').checked,parent,evaluate_saved:evaluateSaved});
     const autoPassed=['자동 승인','기존 승인 유지'].includes(result.auto_retry?.disposition);
     switchView(completedCase||result.status==='통과'||autoPassed?'평가 기록':'평가 대기',false);selected=id;
   },'실행 결과와 응답 시간을 저장했습니다.');
