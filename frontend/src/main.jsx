@@ -8,7 +8,7 @@ import { observeApproach } from './approachCamera';
 import { CART_QUANTITY_BUTTONS, EMPTY_CHECKOUT, EMPTY_OPTIONS, checkoutGuide, getOrderDecision, makeOrderTurn, prepareOrderDecision, textSizeControl } from './orderAssistant';
 import './styles/base.css';
 
-const VOICE_GREETING = '안녕하세요, 어서 오세요! 뭐 드릴까요?';
+const VOICE_GREETING = '어서 오세요! 주문 도와드릴게요.';
 const START_WITH_CAMERA = new URLSearchParams(window.location.search).get('approach') === 'camera';
 const LISTEN_WINDOW_MS = 8500;
 
@@ -550,16 +550,23 @@ function App() {
     automaticSession.current = true;
     voiceReply(VOICE_GREETING, true);
   });
+  const finishApproachSession = useEffectEvent(() => {
+    if (screen === 'home' && !checkout && !receipt && !confirmHome && !cart.length) resetVoice();
+  });
   const listenAfterReply = useEffectEvent(() => {
     if (automaticSession.current) startRecognition({ resume: true });
   });
   useEffect(() => {
-    if (screen !== 'home' || checkout || receipt || confirmHome || cart.length || loadState !== 'ready' || automaticSession.current) return;
+    if (screen !== 'home' || checkout || receipt || confirmHome || cart.length || loadState !== 'ready') return;
     if (cameraEnabled) {
-      return observeApproach(startAutomaticGreeting, () => {
-        greetedOnLoad.current = true;
-        setCameraEnabled(false);
-        setVoiceMessage('접근 감지를 사용할 수 없어요. 아래에서 주문을 시작해 주세요.');
+      return observeApproach({
+        onApproach: startAutomaticGreeting,
+        onDeparture: finishApproachSession,
+        onUnavailable: () => {
+          greetedOnLoad.current = true;
+          setCameraEnabled(false);
+          setVoiceMessage('접근 감지를 사용할 수 없어요. 아래에서 주문을 시작해 주세요.');
+        },
       });
     }
     if (!greetedOnLoad.current) {

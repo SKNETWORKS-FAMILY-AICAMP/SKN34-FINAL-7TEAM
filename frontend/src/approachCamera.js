@@ -2,7 +2,7 @@ const WIDTH = 48;
 const HEIGHT = 36;
 const SAMPLE_MS = 150;
 
-export function observeApproach(onApproach, onUnavailable) {
+export function observeApproach({ onApproach, onDeparture, onUnavailable }) {
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
@@ -83,7 +83,10 @@ export function observeApproach(onApproach, onUnavailable) {
       } else {
         consecutiveChanges = 0;
         consecutiveClear++;
-        if (consecutiveClear >= 6) occupied = false;
+        if (occupied && consecutiveClear >= 6) {
+          occupied = false;
+          onDeparture();
+        }
         if (!occupied) {
           for (let idx = 0; idx < brightness.length; idx++) {
             background[idx] = .97 * background[idx] + .03 * brightness[idx];
