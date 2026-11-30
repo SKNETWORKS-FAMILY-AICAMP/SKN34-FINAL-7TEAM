@@ -9,7 +9,7 @@ import { CART_QUANTITY_BUTTONS, EMPTY_CHECKOUT, EMPTY_OPTIONS, checkoutGuide, ge
 import './styles/base.css';
 
 const VOICE_GREETING = '어서 오세요! 주문 도와드릴게요.';
-const START_WITH_CAMERA = new URLSearchParams(window.location.search).get('approach') === 'camera';
+const START_WITH_CAMERA = new URLSearchParams(window.location.search).get('approach') !== 'off';
 const LISTEN_WINDOW_MS = 8500;
 
 function Icon({ name, size = 24 }) {
@@ -116,7 +116,10 @@ function App() {
   const orderHistory = useRef([]);
   const automaticSession = useRef(false);
   const silenceRetries = useRef(0);
-  const greetedOnLoad = useRef(false);
+  const customerPresent = useRef(false);
+  const leftDuringCheckout = useRef(false);
+  const transcriptHandler = useRef(null);
+  const [greetingPending, setGreetingPending] = useState(false);
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
   const cancelAssistantRequest = useCallback(() => {
@@ -257,10 +260,14 @@ function App() {
       openCheckout({ chosenDining: mode });
       return;
     }
-    stopAutomaticSession();
     setHeard('');
-    setVoiceMessage('드시고 싶은 메뉴를 골라 주세요.');
     setScreen('menu');
+    if (automaticSession.current || cameraEnabled) {
+      automaticSession.current = true;
+      voiceReply('드시고 싶은 메뉴를 골라 주세요.', true);
+    } else {
+      setVoiceMessage('드시고 싶은 메뉴를 골라 주세요.');
+    }
   };
   const chooseCheckoutDining = (mode) => {
     setDining(mode);
@@ -427,6 +434,7 @@ function App() {
   const submitPayment = async () => {
     if (paymentBusy.current || receipt || checkoutState.step !== 'confirm') return;
     paymentBusy.current = true;
+    leftDuringCheckout.current = false;
     setSubmitting(true);
     setPaymentError('');
     stopAutomaticSession();
@@ -434,17 +442,23 @@ function App() {
     cancelRecognition();
     try {
       const completedOrder = await completeCheckout({ cart, dining, checkoutState }, paymentAttempt);
-      setReceipt(completedOrder);
-      voiceReply('결제가 완료됐어요. 주문번호는 ' + completedOrder.order_number.split('').join(' ') + '번이에요.');
+      if (!leftDuringCheckout.current) {
+        setReceipt(completedOrder);
+        voiceReply('결제가 완료됐어요. 주문번호는 ' + completedOrder.order_number.split('').join(' ') + '번이에요.');
+      }
     } catch (error) {
-      setPaymentError(error instanceof TypeError ? '주문을 저장하지 못했어요. 결제하기를 다시 눌러 주세요.' : error.message);
+      if (!leftDuringCheckout.current) {
+        setPaymentError(error instanceof TypeError ? '주문을 저장하지 못했어요. 결제하기를 다시 눌러 주세요.' : error.message);
+      }
     } finally {
       paymentBusy.current = false;
       setSubmitting(false);
+      if (leftDuringCheckout.current) finishPayment();
     }
   };
 
   const finishPayment = () => {
+    leftDuringCheckout.current = false;
     clearOrderReceipt();
     paymentAttempt.current = null;
     setReceipt(null);
@@ -479,18 +493,20 @@ function App() {
     } catch {
       if (assistantRequest.current !== controller) return;
       setVoicePhase('idle');
-      voiceReply('주문 내용을 처리하지 못했어요. 다시 말씀하시거나 화면에서 골라 주세요.');
+      voiceReply('주문 내용을 처리하지 못했어요. 다시 말씀하시거나 화면에서 골라 주세요.', true);
     } finally {
       clearTimeout(timeout);
       if (assistantRequest.current === controller) assistantRequest.current = null;
     }
   };
 
+  useLayoutEffect(() => { transcriptHandler.current = handleAssistantTurn; });
+
   const startRecognition = ({ resume = false } = {}) => {
     if (recognitionRef.current || assistantRequest.current || paymentBusy.current || receipt || !Recognition) return;
     cancelSpeech();
     if (!resume) {
-      if (screen === 'home') {
+      if (screen === 'home' || customerPresent.current) {
         automaticSession.current = true;
         silenceRetries.current = 0;
       }
@@ -504,7 +520,7 @@ function App() {
     recognition.interimResults = false;
     recognitionRef.current = recognition;
     const retryAfterSilence = () => {
-      if (!automaticSession.current || silenceRetries.current >= 1) return false;
+      if (!automaticSession.current || (!customerPresent.current && silenceRetries.current >= 1)) return false;
       silenceRetries.current += 1;
       setVoicePhase('queued');
       return true;
@@ -524,7 +540,7 @@ function App() {
       const transcript = result?.isFinal ? result[0]?.transcript.trim() : '';
       if (!transcript) return;
       cancelRecognition();
-      void handleAssistantTurn(transcript);
+      void transcriptHandler.current?.(transcript);
     };
     recognition.onerror = (event) => {
       if (recognitionRef.current !== recognition) return;
@@ -560,35 +576,43 @@ function App() {
     }
   };
   const startAutomaticGreeting = useEffectEvent(() => {
-    if (screen !== 'home' || checkout || receipt || confirmHome || cart.length || loadState !== 'ready' || automaticSession.current) return;
+    setGreetingPending(false);
+    if (automaticSession.current) return;
     setHeard('');
     automaticSession.current = true;
     voiceReply(VOICE_GREETING, true);
   });
+  const detectNewCustomer = useEffectEvent(() => {
+    customerPresent.current = true;
+    if (screen === 'home' || leftDuringCheckout.current) setGreetingPending(true);
+  });
   const finishApproachSession = useEffectEvent(() => {
-    if (screen === 'home' && !checkout && !receipt && !confirmHome && !cart.length) resetVoice();
+    customerPresent.current = false;
+    setGreetingPending(false);
+    if (paymentBusy.current) leftDuringCheckout.current = true;
+    else finishPayment();
   });
   const listenAfterReply = useEffectEvent(() => {
     if (automaticSession.current) startRecognition({ resume: true });
   });
   useEffect(() => {
-    if (screen !== 'home' || checkout || receipt || confirmHome || cart.length || loadState !== 'ready') return;
-    if (cameraEnabled) {
-      return observeApproach({
-        onApproach: startAutomaticGreeting,
-        onDeparture: finishApproachSession,
-        onUnavailable: () => {
-          greetedOnLoad.current = true;
-          setCameraEnabled(false);
-          setVoiceMessage('접근 감지를 사용할 수 없어요. 아래에서 주문을 시작해 주세요.');
-        },
-      });
-    }
-    if (!greetedOnLoad.current) {
-      greetedOnLoad.current = true;
+    if (!cameraEnabled) return;
+    return observeApproach({
+      onApproach: detectNewCustomer,
+      onDeparture: finishApproachSession,
+      onUnavailable: () => {
+        customerPresent.current = false;
+        setGreetingPending(false);
+        setCameraEnabled(false);
+        setVoiceMessage('접근 감지를 사용할 수 없어요. 화면에서 주문을 시작해 주세요.');
+      },
+    });
+  }, [cameraEnabled]);
+  useEffect(() => {
+    if (greetingPending && screen === 'home' && !checkout && !receipt && !confirmHome && !cart.length && loadState === 'ready') {
       startAutomaticGreeting();
     }
-  }, [screen, loadState, checkout, receipt, confirmHome, cameraEnabled]);
+  }, [greetingPending, screen, loadState, checkout, receipt, confirmHome, cart.length]);
   useEffect(() => {
     if (voicePhase === 'queued') listenAfterReply();
   }, [voicePhase]);
@@ -602,6 +626,7 @@ function App() {
       const quantity = Math.max(minimum, Math.min(maximum, item.quantity + delta));
       return quantity > 0 ? [{ ...item, quantity }] : [];
     }));
+    if (automaticSession.current) setVoicePhase('queued');
   };
   useEffect(() => {
     window.speechSynthesis?.getVoices();
@@ -620,6 +645,7 @@ function App() {
   const clearCart = () => {
     if (screen === 'menu') {
       resetVoice();
+      automaticSession.current = customerPresent.current;
       pressScreenControl('clear_cart');
       return;
     }
@@ -629,7 +655,8 @@ function App() {
     voiceReply('주문 목록을 비웠어요. 원하시는 메뉴를 골라 주세요.');
   };
   const toggleCamera = () => {
-    greetedOnLoad.current = true;
+    customerPresent.current = false;
+    setGreetingPending(false);
     stopAutomaticSession();
     setVoiceMessage('');
     setCameraEnabled((active) => !active);
@@ -646,7 +673,6 @@ function App() {
     {voicePhase === 'listening' ? '말하기 끝' : recording || voicePhase === 'thinking' ? '잠시만요' : screen === 'home' ? '마이크 켜기' : '말하기'}
   </button>;
   const voiceIndicator = {
-    listening: '듣고 있어요',
     starting: '마이크 준비 중',
     finishing: '말씀하신 내용 확인 중',
     thinking: '주문 내용 확인 중',

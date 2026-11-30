@@ -1,6 +1,7 @@
 const WIDTH = 48;
 const HEIGHT = 36;
 const SAMPLE_MS = 150;
+const DEPARTURE_FRAMES = 12;
 
 export function observeApproach({ onApproach, onDeparture, onUnavailable }) {
   const video = document.createElement('video');
@@ -83,7 +84,7 @@ export function observeApproach({ onApproach, onDeparture, onUnavailable }) {
       } else {
         consecutiveChanges = 0;
         consecutiveClear++;
-        if (occupied && consecutiveClear >= 6) {
+        if (occupied && consecutiveClear >= DEPARTURE_FRAMES) {
           occupied = false;
           onDeparture();
         }

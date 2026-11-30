@@ -45,10 +45,10 @@ test('camera stays armed and reports a fresh arrival after the previous visitor 
     };
     frames(false, 6);
     frames(true, 5);
-    frames(false, 5);
+    frames(false, 8);
     frames(true, 5);
     assert.deepEqual(events, ['arrive']);
-    frames(false, 8);
+    frames(false, 14);
     frames(true, 5);
     assert.deepEqual(events, ['arrive', 'depart', 'arrive']);
   } finally {
