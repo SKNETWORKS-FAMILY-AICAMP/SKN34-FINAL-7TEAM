@@ -1,6 +1,5 @@
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 from contextlib import closing, contextmanager
@@ -14,7 +13,7 @@ from uuid import UUID, uuid4, uuid5
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from store import ROOT, connect
+from store import DB_ERRORS, ROOT, connect
 from review_records import CASE_COMPLETED, EVENT_SCHEMA, HISTORY, HUMAN, JOIN, PENDING, RERUN_PASSED, attention, record_decision, review_events, stage_times
 from final_answer import CORRECTION_PROTOCOL, FinalAnswer, correction_fields, interpret, resolve_plan, revision
 from run_cases import CASES, case_spec
@@ -57,6 +56,8 @@ CREATE TABLE IF NOT EXISTS run_models(id INTEGER PRIMARY KEY, report TEXT NOT NU
 
 def db():
     con = connect()
+    if getattr(con, "postgres", False):
+        return con
     try:
         con.executescript(SCHEMA + EVENT_SCHEMA)
         if legacy_usage_roles(con):
@@ -174,7 +175,9 @@ def replay(items, initial, text, decision=None, context=None):
 
 
 def saved(row):
-    return {**dict(row), "detail": json.loads(row["detail"]), "revision": revision(row["approved_example"])}
+    values = dict(row)
+    values.pop("rowid", None)
+    return {**values, "detail": json.loads(row["detail"]), "revision": revision(row["approved_example"])}
 
 
 @router.get("")
@@ -227,7 +230,7 @@ def dashboard(view: str = "", page: int = 1, result: str = ""):
         ids = [r["id"] for r in runs]
         ids += [run[key]["id"] for run in runs for key in ("auto_retry", "human_retry") if key in run]
         ids += ["final:" + rid for rid in ids]
-        scope = " WHERE run_id IN ("+",".join("?" for _ in ids)+")" if ids else " WHERE 0"
+        scope = " WHERE run_id IN ("+",".join("?" for _ in ids)+")" if ids else " WHERE FALSE"
         tokens = [dict(r) for r in con.execute("SELECT run_id,role,MAX(unixepoch(u.recorded_at)) AS received_epoch,"+aggregates+usage_source+
                    (scope if view else "")+" GROUP BY run_id,role", ids if view else [])]
         receipts = {}
@@ -303,8 +306,8 @@ def execute_case(body, spec_override=None, bulk=False, correction=None, auto_fee
                 detail["human_reference"]["guidance"] = human_feedback if human_trial else answer["guidance"]
                 if spec_override is not None:
                     spec_override["intent"] = answer["intent"]
-        inserted = con.execute("""INSERT OR IGNORE INTO kiosk_runs(id,kind,text,status,detail,parent)
-            VALUES (?,?,?,'진행 중',?,?)""", (rid,body.kind,text,encode(detail),str(body.parent) if body.parent else None))
+        inserted = con.execute("""INSERT INTO kiosk_runs(id,kind,text,status,detail,parent)
+            VALUES (?,?,?,'진행 중',?,?) ON CONFLICT(id) DO NOTHING""", (rid,body.kind,text,encode(detail),str(body.parent) if body.parent else None))
         if not inserted.rowcount:
             return {"id":rid}
     status = "오류"
@@ -450,7 +453,7 @@ def execute_case(body, spec_override=None, bulk=False, correction=None, auto_fee
                         route = "평가 전용"
                     else:
                         route = "검토 대기"
-                except (ValueError, OSError, sqlite3.Error) as exc:
+                except (ValueError, OSError, *DB_ERRORS) as exc:
                     con.execute("ROLLBACK TO auto_publish")
                     route, note = "저장 오류", type(exc).__name__
                 con.execute("RELEASE auto_publish")
@@ -465,7 +468,7 @@ def execute_case(body, spec_override=None, bulk=False, correction=None, auto_fee
             result["auto_retry"] = execute_case(
                 Execution(id=retry_id, kind=OPEN_KIND, parent=body.id), bulk=bulk,
                 correction=next_correction, auto_feedback=detail["suggested_feedback"])
-        except (ValueError, OSError, RuntimeError, HTTPException, sqlite3.Error) as exc:
+        except (ValueError, OSError, RuntimeError, HTTPException, *DB_ERRORS) as exc:
             detail["followup"] = {"label": "재실행 시작 실패", "reason": execution_error(exc)}
             with closing(db()) as con, con:
                 con.execute("UPDATE kiosk_runs SET detail=? WHERE id=?", (encode(detail), rid))
@@ -696,7 +699,7 @@ def save_approval(con, rid, body, automatic=False, bulk=False, correction=None):
             from run_training import training_inputs
             if normalize(row["text"]) in training_inputs()[2]:
                 raise HTTPException(422, "평가 전용 문장입니다.")
-            con.execute("INSERT OR IGNORE INTO pending_model_updates VALUES (?)", (str(rid),))
+            con.execute("INSERT INTO pending_model_updates VALUES (?) ON CONFLICT(run_id) DO NOTHING", (str(rid),))
             model = None
         elif spec["intent"] or (prev and prev["intent"]):
             retrain(con)

@@ -5,12 +5,17 @@ source /etc/caife/deploy.env
 export CAIFE_DOMAIN AWS_REGION
 
 mountpoint -q /var/lib/caife || { echo "Mount the CAIFE data volume first." >&2; exit 1; }
-for required in /etc/caife/backend.env /etc/caife/demo-auth.caddy; do
+for required in /etc/caife/backend.env /etc/caife/postgres.env /etc/caife/demo-auth.caddy; do
   [[ -s "$required" && "$(stat -c '%u:%a' "$required")" == '0:600' ]] || {
     echo "Configure $required as root with permissions 600 before deployment." >&2
     exit 1
   }
 done
+
+grep -Eq '^CAIFE_DATABASE_URL=postgres(ql)?(\+psycopg)?://' /etc/caife/backend.env || {
+  echo "Configure CAIFE_DATABASE_URL in /etc/caife/backend.env." >&2
+  exit 1
+}
 
 exec 9>/run/lock/caife-deploy.lock
 flock -n 9 || { echo "A CAIFE deployment is already running." >&2; exit 1; }

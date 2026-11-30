@@ -31,6 +31,7 @@ class OrderApiTests(unittest.TestCase):
         ], ensure_ascii=False), encoding="utf-8")
         environment = patch.dict(os.environ, {
             "CAIFE_MENU_DATA_FILE": str(self.menus), "CAIFE_ORDER_DB_FILE": str(self.db),
+            "CAIFE_DATABASE_URL": "",
             "CAIFE_ORDER_DATABASE_URL": "",
         }, clear=False)
         environment.start()

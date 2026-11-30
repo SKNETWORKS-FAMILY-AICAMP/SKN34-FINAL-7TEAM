@@ -39,4 +39,4 @@ mounted_device=$(findmnt -n -o SOURCE --target /var/lib/caife)
 
 install -d -m 0755 /var/lib/caife/input/menus /var/lib/caife/input/store /var/lib/caife/input/intents /var/lib/caife/input/dialogue
 install -d -m 0750 -o 10001 -g 10001 /var/lib/caife/orders /var/lib/caife/review
-install -d -m 0700 /var/lib/caife/caddy-data /var/lib/caife/caddy-config
+install -d -m 0700 /var/lib/caife/caddy-data /var/lib/caife/caddy-config /var/lib/caife/postgres

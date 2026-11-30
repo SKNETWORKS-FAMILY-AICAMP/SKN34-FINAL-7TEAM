@@ -9,6 +9,10 @@ from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
+from psycopg import Error as PostgresError
+
+from .review_postgres import connect_postgres, postgres_url
+
 _snapshot = ContextVar("feedback_snapshot", default=None)
 _trace = ContextVar("feedback_trace", default=None)
 _trial = ContextVar("feedback_trial", default=None)
@@ -19,6 +23,10 @@ def normalized(text):
 
 
 def read_approved():
+    if postgres_url():
+        with connect_postgres() as con:
+            con.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            return approved_from(con, {"run_approvals", "reviews", "review_training_keys"})
     default = Path(__file__).resolve().parents[2] / "review_data/reviews.sqlite3"
     path = Path(os.environ.get("CAIFE_REVIEW_DB", default))
     if not path.is_file():
@@ -26,15 +34,19 @@ def read_approved():
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as con:
         con.execute("BEGIN")
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        result = []
-        if "run_approvals" in tables:
-            result = [{"id":rid, **json.loads(example)} for rid, example in con.execute(
-                "SELECT run_id,example FROM run_approvals ORDER BY run_id")]
-        if {"reviews","review_training_keys"} <= tables:
-            for key, text, action, reply, note in con.execute("""SELECT question_key,question,
-                expected_action,expected_answer,comment FROM reviews JOIN review_training_keys USING(question_key)
-                WHERE status='승인' ORDER BY question_key"""):
-                result.append({"id":key, "text":text, "expected":action[:400], "reply":reply[:250], "guidance":note[:400]})
+        return approved_from(con, tables)
+
+
+def approved_from(con, tables):
+    result = []
+    if "run_approvals" in tables:
+        result = [{"id":rid, **json.loads(example)} for rid, example in con.execute(
+            "SELECT run_id,example FROM run_approvals ORDER BY run_id")]
+    if {"reviews","review_training_keys"} <= tables:
+        for key, text, action, reply, note in con.execute("""SELECT question_key,question,
+            expected_action,expected_answer,comment FROM reviews JOIN review_training_keys USING(question_key)
+            WHERE status='승인' ORDER BY question_key"""):
+            result.append({"id":key, "text":text, "expected":action[:400], "reply":reply[:250], "guidance":note[:400]})
     return result
 
 
@@ -80,7 +92,7 @@ def select_examples(text, state, history):
     if rows is None:
         try:
             rows = read_approved()
-        except (sqlite3.Error, OSError, ValueError):
+        except (sqlite3.Error, PostgresError, OSError, ValueError):
             logging.getLogger(__name__).exception("Approved example lookup failed")
             return []
     query = normalized(text)

@@ -3,11 +3,18 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import sys
 from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(os.environ.get('CAIFE_PROJECT_ROOT', Path(__file__).resolve().parents[1]))
 DB_PATH = Path(os.environ.get('CAIFE_REVIEW_DB', ROOT / 'review_data' / 'reviews.sqlite3'))
+
+sys.path.insert(0, str(ROOT))
+from backend.app.review_postgres import PostgresReview, postgres_url
+from psycopg import Error as PostgresError
+
+DB_ERRORS = (sqlite3.Error, PostgresError)
 
 DATA_FILES = [
     *[(ROOT / 'data' / 'intents' / 'processed' / f'{split}.jsonl', '단일 의도') for split in ('train', 'validation', 'test')],
@@ -64,6 +71,8 @@ def load_questions():
 
 
 def connect():
+    if postgres_url():
+        return PostgresReview()
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(DB_PATH, timeout=10)
     con.row_factory = sqlite3.Row
@@ -96,10 +105,13 @@ def save_review(key, status, question, action, answer, comment, split=None):
     if status == '승인' and not action:
         raise ValueError('승인하려면 예상 행동을 입력해 주세요.')
     with closing(connect()) as con:
+        if postgres_url():
+            con.execute("BEGIN IMMEDIATE")
         if split is not None:
-            con.execute("CREATE TABLE IF NOT EXISTS review_training_keys(question_key TEXT PRIMARY KEY)")
+            if not postgres_url():
+                con.execute("CREATE TABLE IF NOT EXISTS review_training_keys(question_key TEXT PRIMARY KEY)")
             if split == "train":
-                con.execute("INSERT OR IGNORE INTO review_training_keys VALUES (?)", (key,))
+                con.execute("INSERT INTO review_training_keys VALUES (?) ON CONFLICT(question_key) DO NOTHING", (key,))
             else:
                 con.execute("DELETE FROM review_training_keys WHERE question_key=?", (key,))
         values = (key, status, question, action, answer, comment)

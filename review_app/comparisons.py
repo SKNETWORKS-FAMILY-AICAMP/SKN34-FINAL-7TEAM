@@ -110,7 +110,7 @@ def compare(body: Request):
             "model":review.review_model("action_generator"),
             "approved":len(examples),"planned":len(keys),"status":"진행 중","results":[],"summary":{}}
     with closing(review.db()) as con, con:
-        if not con.execute("INSERT OR IGNORE INTO paired_evaluations VALUES (?,?)",(rid,review.encode(report))).rowcount:
+        if not con.execute("INSERT INTO paired_evaluations(id,report) VALUES (?,?) ON CONFLICT(id) DO NOTHING",(rid,review.encode(report))).rowcount:
             return {"id":rid}
     try:
         items=review.get_menus()["items"]

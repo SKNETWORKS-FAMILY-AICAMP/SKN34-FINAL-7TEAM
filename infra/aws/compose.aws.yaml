@@ -1,6 +1,24 @@
 name: caife-aws
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    env_file:
+      - path: /etc/caife/postgres.env
+        format: raw
+    environment:
+      POSTGRES_DB: caife
+    volumes:
+      - /var/lib/caife/postgres:/var/lib/postgresql/data
+      - ../postgres/init.sql:/docker-entrypoint-initdb.d/10-caife.sql:ro
+    networks: [database]
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "caife", "-d", "caife"]
+      interval: 3s
+      timeout: 4s
+      retries: 25
   gateway:
     build:
       context: ../..
@@ -36,7 +54,7 @@ services:
     volumes:
       - /var/lib/caife/input/menus:/app/data/menus/mega:ro
       - /var/lib/caife/input/store:/app/data/store:ro
-      - /var/lib/caife/orders:/app/data/orders
+      - /var/lib/caife/orders:/app/data/orders:ro
       - /var/lib/caife/input/intents:/app/data/intents/processed:ro
       - /var/lib/caife/input/dialogue:/app/data/dialogue/processed:ro
       - /var/lib/caife/review:/app/review_data:ro
@@ -45,6 +63,10 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    networks: [default, database]
+    depends_on:
+      postgres:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import json, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/api/menus', timeout=4); assert json.load(r)['items']"]
       interval: 10s
@@ -69,14 +91,19 @@ services:
       - /var/lib/caife/input/store:/app/data/store:ro
       - /var/lib/caife/input/intents:/app/data/intents/processed:ro
       - /var/lib/caife/input/dialogue:/app/data/dialogue/processed:ro
-      - /var/lib/caife/review:/app/review_data
+      - /var/lib/caife/review:/app/review_data:ro
     user: "10001:10001"
     restart: unless-stopped
     tmpfs: [/tmp]
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    networks: [review]
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [review, database]
 
 networks:
   review:
+  database:
+    internal: true

@@ -8,5 +8,5 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 
 EXPOSE 8000
-ENTRYPOINT ["sh", "-c", "python -m alembic upgrade head && exec \"$@\"", "caife-backend"]
+ENTRYPOINT ["sh", "-c", "python -m alembic upgrade head && python -m app.import_legacy && exec \"$@\"", "caife-backend"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

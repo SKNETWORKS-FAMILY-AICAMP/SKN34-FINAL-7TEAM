@@ -35,7 +35,8 @@ class Job(BaseModel):
 
 def initialize():
     with closing(review.db()) as con, con:
-        con.executescript(SCHEMA)
+        if not getattr(con, "postgres", False):
+            con.executescript(SCHEMA)
         con.execute("""UPDATE kiosk_runs SET status='오류',
             detail=json_set(detail,'$.error','리뷰 서비스가 재시작되어 실행 결과를 확인하지 못했습니다.')
             WHERE status='진행 중'""")
@@ -129,7 +130,7 @@ def process(row, items):
             return
         con.execute("UPDATE auto_jobs SET queued=? WHERE id=?", (review.encode(queue),jid))
         protected = key in review.RESERVED or key in training_inputs()[2]
-        if protected or not con.execute("INSERT OR IGNORE INTO auto_samples VALUES (?,?,?)",
+        if protected or not con.execute("INSERT INTO auto_samples VALUES (?,?,?) ON CONFLICT DO NOTHING",
                                         (fingerprint,str(rid),jid)).rowcount:
             con.execute("""UPDATE auto_jobs SET duplicates=duplicates+1,streak=streak+1,
                          state=CASE WHEN streak>=31 THEN '중복 반복' ELSE state END WHERE id=?""", (jid,))

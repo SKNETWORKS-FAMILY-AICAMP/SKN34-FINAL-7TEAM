@@ -29,16 +29,20 @@ class OrderConflict(Exception):
     """An existing request ID has already been used for a different order."""
 
 
+def legacy_order_path() -> Path:
+    default = Path(__file__).resolve().parents[2] / "data" / "orders" / "caife.sqlite3"
+    return Path(os.environ.get("CAIFE_ORDER_DB_FILE", str(default))).resolve()
+
+
 def database_url() -> URL:
-    configured = os.environ.get("CAIFE_ORDER_DATABASE_URL")
+    configured = (os.environ.get("CAIFE_DATABASE_URL") or os.environ.get("CAIFE_ORDER_DATABASE_URL"))
     if configured:
         url = make_url(configured)
         if url.drivername in {"postgres", "postgresql", "postgresql+psycopg"}:
             return url.set(drivername="postgresql+psycopg")
         raise sa.exc.ArgumentError("CAIFE_ORDER_DATABASE_URL requires PostgreSQL")
 
-    default = Path(__file__).resolve().parents[2] / "data" / "orders" / "caife.sqlite3"
-    path = Path(os.environ.get("CAIFE_ORDER_DB_FILE", str(default))).resolve()
+    path = legacy_order_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     return URL.create("sqlite", database=str(path))
 

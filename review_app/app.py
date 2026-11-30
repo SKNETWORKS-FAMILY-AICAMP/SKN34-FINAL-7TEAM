@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Literal
@@ -15,7 +14,7 @@ from comparisons import router as comparison_router
 import automatic
 from backend.app.review_feedback import normalized
 from holdout import RESERVED
-from store import ACTIONS, approved_jsonl, connect, get_reviews, load_questions, save_review
+from store import ACTIONS, DB_ERRORS, approved_jsonl, get_reviews, load_questions, save_review
 
 static_dir = Path(__file__).with_name("static")
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -61,7 +60,7 @@ def review_data():
     try:
         rows, missing, errors = load_questions()
         reviews = get_reviews()
-    except (OSError, sqlite3.Error):
+    except (OSError, *DB_ERRORS):
         raise HTTPException(503, "검토 자료를 불러오지 못했습니다.") from None
     questions = [
         {
@@ -95,7 +94,7 @@ def update_evaluation(question_id: str, evaluation: Evaluation):
         return get_reviews()[question_id]
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    except (OSError, sqlite3.Error):
+    except (OSError, *DB_ERRORS):
         raise HTTPException(503, "평가를 저장하지 못했습니다.") from None
 
 
@@ -104,7 +103,7 @@ def download_approved():
     try:
         rows, _, _ = load_questions()
         data = approved_jsonl(rows, get_reviews())
-    except (OSError, sqlite3.Error):
+    except (OSError, *DB_ERRORS):
         raise HTTPException(503, "평가 자료를 준비하지 못했습니다.") from None
     return Response(
         data, media_type="application/x-ndjson",
@@ -115,22 +114,13 @@ def download_approved():
 @app.get("/api/review/usage")
 def usage():
     try:
-        with closing(connect()) as con:
-            con.execute("""CREATE TABLE IF NOT EXISTS review_gpt_usage (
-                response_id TEXT PRIMARY KEY,
-                run_id TEXT NOT NULL,
-                role TEXT NOT NULL CHECK(role IN ('question_generator', 'action_generator', 'supervisor')),
-                input_tokens INTEGER NOT NULL CHECK(input_tokens >= 0),
-                output_tokens INTEGER NOT NULL CHECK(output_tokens >= 0),
-                total_tokens INTEGER NOT NULL CHECK(total_tokens >= 0),
-                recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
+        with closing(db()) as con:
             records = con.execute("""
                 SELECT role, COUNT(*) AS calls, SUM(input_tokens) AS input,
                        SUM(output_tokens) AS output, SUM(total_tokens) AS total
                 FROM review_gpt_usage GROUP BY role
             """).fetchall()
-    except (OSError, sqlite3.Error):
+    except (OSError, *DB_ERRORS):
         raise HTTPException(503, "GPT 사용량을 불러오지 못했습니다.") from None
     return {
         "roles": [dict(record) for record in records],

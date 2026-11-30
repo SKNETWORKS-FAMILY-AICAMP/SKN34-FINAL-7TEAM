@@ -76,6 +76,11 @@ caife-deploy
 
 비밀번호, API 키는 Terraform 변수, 사용자 데이터, 저장소와 S3에 기록하지 않습니다.
 
+
+### PostgreSQL 설정
+
+DB 데이터는 암호화 EBS의 `/var/lib/caife/postgres`에 저장합니다. `/etc/caife/postgres.env`는 root 소유와 권한 `600`으로 설정하고 `POSTGRES_PASSWORD`(관리자), `CAIFE_POSTGRES_PASSWORD`(앱)에 서로 다른 무작위 16진수 비밀번호를 지정합니다. 기존 `/etc/caife/backend.env`에는 앱 비밀번호를 사용한 `CAIFE_DATABASE_URL=postgresql://caife:<앱 비밀번호>@postgres:5432/caife`를 설정합니다. 기존 SQLite가 있는 서버는 최초 전환 직전에 기존 릴리스의 백엔드와 리뷰를 중지해 이관 중 쓰기를 차단합니다. 배포 결과에서 PostgreSQL 이관 건수를 확인하고 리뷰 서비스를 다시 시작합니다.
+
 배포가 끝나면 브라우저에서 `demo_url`을 열고 로그인합니다. 메뉴가 열리고 음성 주문부터 로컬 주문 완료까지 동작하는지 확인합니다. 다음 버전은 새 Git 아카이브를 같은 S3 경로에 올리고 `caife-deploy`를 다시 실행합니다.
 
 ## 리뷰 접속과 종료

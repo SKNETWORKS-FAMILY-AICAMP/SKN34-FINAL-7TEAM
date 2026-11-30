@@ -36,7 +36,7 @@ PENDING = f"""(r.status IN ('실패','검토','오류') AND NOT {HUMAN} AND NOT 
     AND json_extract(r.detail, '$.trial_kind') IS NULL
     AND NOT EXISTS (SELECT 1 FROM kiosk_runs revised
         WHERE revised.parent=r.id AND revised.status<>'진행 중'
-        AND json_extract(revised.detail, '$.reused_action')=1))"""
+        AND CAST(json_extract(revised.detail, '$.reused_action') AS TEXT) IN ('1','true')))"""
 HISTORY = f"(r.status='통과' OR {HUMAN} OR {CASE_COMPLETED})"
 EVENT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS supervisor_reviews(
@@ -56,7 +56,7 @@ def record_decision(con, rid, decision, feedback):
             SELECT ?,?,?,NULL WHERE NOT EXISTS (SELECT 1 FROM supervisor_reviews WHERE run_id=?)""",
             (rid,last["disposition"],last["note"],rid))
     con.execute("INSERT INTO supervisor_reviews(run_id,decision,feedback) VALUES (?,?,?)",(rid,decision,feedback))
-    con.execute("INSERT OR REPLACE INTO triage_log VALUES (?,?,?)",(rid,decision,feedback))
+    con.execute("INSERT INTO triage_log VALUES (?,?,?) ON CONFLICT(run_id) DO UPDATE SET disposition=excluded.disposition,note=excluded.note",(rid,decision,feedback))
 
 
 def review_events(con, runs):

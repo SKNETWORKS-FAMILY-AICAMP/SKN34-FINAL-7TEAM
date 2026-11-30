@@ -42,12 +42,14 @@ python scripts/mega/import_prices.py --workbook <가격입력엑셀경로> --men
 
 주문 저장은 SQLAlchemy로 처리하고 스키마는 Alembic으로 관리합니다. 기본 SQLite 경로는 `data/orders/caife.sqlite3`이며 `CAIFE_ORDER_DB_FILE`로 변경할 수 있습니다. 최초 마이그레이션은 기존 SQLite 주문과 발급 번호를 그대로 사용합니다. 여러 키오스크에서 주문을 받는 환경은 같은 PostgreSQL DB를 바라보도록 `CAIFE_ORDER_DATABASE_URL`에 `postgresql+psycopg://사용자:비밀번호@호스트/데이터베이스` 형식의 연결 주소를 설정합니다. 결제 완료 번호는 DB에서 발급하며 실패나 롤백으로 번호가 건너뛸 수 있습니다.
 
-Docker의 백엔드는 시작할 때 `alembic upgrade head`를 실행합니다. 여러 백엔드 인스턴스를 배포할 때는 트래픽을 받기 전에 마이그레이션을 한 번 완료하세요. PostgreSQL URL을 설정하면 저장 대상이 바뀌며, 기존 SQLite 주문의 PostgreSQL 이관은 별도 작업입니다.
+Docker Compose는 주문, 리뷰 실행, 감독자 피드백, 승인 사례와 기존 학습 결과를 한 PostgreSQL DB에 저장합니다. DB 포트는 호스트에 공개하지 않습니다. 백엔드는 시작할 때 Alembic을 실행하고, 처음 연결할 때 기존 주문과 리뷰 SQLite를 읽기 전용으로 복사합니다. 기존 영수증 번호, 평가 이력과 학습 모델 ID를 유지합니다. 이관 전에 쓰기 중인 백엔드와 리뷰를 종료하세요. 이관은 비어 있는 대상으로 실행되며, 한 번 완료한 원본은 이후 재시작에서 다시 복사하지 않습니다.
+
+공용 연결 변수는 `CAIFE_DATABASE_URL`입니다. 독립 실행 백엔드에서 PostgreSQL 연결 주소를 지정하지 않으면 로컬 SQLite 설정으로 실행할 수 있습니다.
 
 
 ## Docker로 실행하기
 
-Docker Desktop을 실행한 상태에서 프로젝트 루트에서 다음을 실행합니다. 첫 명령은 질문 검토 결과를 보관할 볼륨을 준비하며, 이미 존재하는 볼륨은 그대로 사용합니다.
+Docker Desktop을 실행하고 프로젝트 루트의 로컬 `.env`에 서로 다른 무작위 16진수 비밀번호를 `CAIFE_POSTGRES_ADMIN_PASSWORD`, `CAIFE_POSTGRES_PASSWORD`로 설정합니다. 다음 명령은 기존 SQLite 리뷰 볼륨을 준비하고 PostgreSQL을 시작합니다.
 
 ```powershell
 docker volume create caife-review_caife_review_data
@@ -60,7 +62,7 @@ docker compose up --build
 - 메뉴 API: http://localhost:8000/api/menus
 - API 문서: http://localhost:8000/docs
 
-종료할 때 터미널에서 `Ctrl+C`를 누릅니다. 컨테이너를 재사용하지 않을 경우 `docker compose down`으로 정리할 수 있습니다.
+종료할 때 터미널에서 `Ctrl+C`를 누릅니다. `docker compose down`은 컨테이너를 정리하며 PostgreSQL 데이터 볼륨을 보존합니다. 정기 백업은 PostgreSQL의 `pg_dump`로 생성하고 복원 가능한지 확인하세요.
 
 GPT 주문을 사용하려면 프로젝트 루트의 로컬 `.env`에 `OPENAI_API_KEY`를 설정합니다. 필요하면 같은 파일에 `CAIFE_FRONTEND_PORT`와 `CAIFE_BACKEND_PORT`로 포트를 지정할 수 있습니다. Git은 `.env`와 `.env.*` 파일을 제외합니다.
 
