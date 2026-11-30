@@ -115,6 +115,7 @@ function App() {
   const assistantRequest = useRef(null);
   const orderHistory = useRef([]);
   const automaticSession = useRef(false);
+  const silenceRetries = useRef(0);
   const greetedOnLoad = useRef(false);
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -269,10 +270,11 @@ function App() {
     orderHistory.current = [...orderHistory.current, { role: 'assistant', text: message.slice(0, 500) }].slice(-8);
     setVoiceMessage(message);
     if (waitForAnswer && automaticSession.current) {
+      silenceRetries.current = 0;
       setVoicePhase('speaking');
-      speak(message, (finished) => {
+      speak(message, () => {
         if (!automaticSession.current) return;
-        if (finished && Recognition) setVoicePhase('queued');
+        if (Recognition) setVoicePhase('queued');
         else stopAutomaticSession();
       });
       return;
@@ -497,7 +499,12 @@ function App() {
     recognition.continuous = false;
     recognition.interimResults = false;
     recognitionRef.current = recognition;
-    let transcript = '';
+    const retryAfterSilence = () => {
+      if (!automaticSession.current || silenceRetries.current >= 1) return false;
+      silenceRetries.current += 1;
+      setVoicePhase('queued');
+      return true;
+    };
     recognition.onstart = () => {
       if (recognitionRef.current !== recognition) return;
       setVoicePhase('listening');
@@ -508,12 +515,18 @@ function App() {
       }
     };
     recognition.onresult = (event) => {
-      if (recognitionRef.current === recognition) transcript = event.results[event.resultIndex][0].transcript.trim();
+      if (recognitionRef.current !== recognition) return;
+      const result = event.results[event.resultIndex];
+      const transcript = result?.isFinal ? result[0]?.transcript.trim() : '';
+      if (!transcript) return;
+      cancelRecognition();
+      void handleAssistantTurn(transcript);
     };
     recognition.onerror = (event) => {
       if (recognitionRef.current !== recognition) return;
       recognitionRef.current = null;
       clearTimeout(recognitionTimer.current);
+      if (event.error === 'no-speech' && retryAfterSilence()) return;
       const wasAutomatic = automaticSession.current;
       automaticSession.current = false;
       setVoicePhase('idle');
@@ -530,12 +543,10 @@ function App() {
       if (recognitionRef.current !== recognition) return;
       recognitionRef.current = null;
       clearTimeout(recognitionTimer.current);
+      if (retryAfterSilence()) return;
       setVoicePhase('idle');
-      if (transcript) void handleAssistantTurn(transcript);
-      else {
-        setVoiceMessage(automaticSession.current ? '아래 버튼을 눌러 주문을 이어갈 수 있어요.' : '말소리를 듣지 못했어요. 다시 말씀해 주세요.');
-        automaticSession.current = false;
-      }
+      setVoiceMessage(automaticSession.current ? '말소리를 듣지 못했어요. 화면을 눌러 주문을 이어가 주세요.' : '말소리를 듣지 못했어요. 다시 말씀해 주세요.');
+      automaticSession.current = false;
     };
     try {
       recognition.start();
