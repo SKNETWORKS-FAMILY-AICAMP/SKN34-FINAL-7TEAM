@@ -17,6 +17,32 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+  qdrant:
+    image: qdrant/qdrant:v1.17.1
+    volumes:
+      - caife_qdrant_data:/qdrant/storage
+    networks: [database]
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
+  vector-index:
+    build:
+      context: ./backend
+      dockerfile: Vector.Dockerfile
+    environment:
+      CAIFE_DATABASE_URL: *database-url
+      HF_HOME: /models
+    volumes:
+      - caife_embedding_models:/models
+    networks: [default, database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
   backend:
     build: ./backend
     environment:
@@ -25,6 +51,7 @@ services:
       CAIFE_MENU_DATA_FILE: /app/data/menus/mega/mega_menu.json
       CAIFE_STORE_FACTS_FILE: /app/data/store/store.facts.json
       CAIFE_REVIEW_DB: /app/review_data/reviews.sqlite3
+      CAIFE_VECTOR_SEARCH_URL: http://vector-index:8090
       CAIFE_ORDER_DB_FILE: /app/data/orders/caife.sqlite3
       CAIFE_DATABASE_URL: *database-url
     ports:
@@ -39,6 +66,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      vector-index:
+        condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
       interval: 3s
@@ -72,6 +101,7 @@ services:
       CAIFE_PROJECT_ROOT: /app
       CAIFE_DATABASE_URL: *database-url
       CAIFE_REVIEW_DB: /app/review_data/reviews.sqlite3
+      CAIFE_VECTOR_SEARCH_URL: http://vector-index:8090
     ports:
       - "127.0.0.1:${CAIFE_REVIEW_PORT:-8501}:8501"
     volumes:
@@ -96,6 +126,8 @@ networks:
 
 volumes:
   caife_postgres_data:
+  caife_qdrant_data:
+  caife_embedding_models:
   caife_review_data:
     external: true
     name: caife-review_caife_review_data

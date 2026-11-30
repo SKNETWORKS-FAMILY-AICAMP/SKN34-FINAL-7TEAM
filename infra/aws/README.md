@@ -98,3 +98,7 @@ docker compose -f /opt/caife/current/infra/aws/compose.aws.yaml --profile review
 발표자 PC에서 Systems Manager의 `AWS-StartPortForwardingSession`으로 서버 포트 8501을 발표자 PC의 로컬 포트에 전달합니다. 브라우저는 전달된 로컬 포트를 사용합니다. [AWS 포트 포워딩 안내](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html#sessions-start-port-forwarding)
 
 주문 번호와 리뷰 DB는 암호화된 별도 EBS에 저장되어 일반 앱 재배포를 거쳐 유지됩니다. 스택을 없애면 이 볼륨도 삭제 대상이 되므로 필요한 경우 먼저 백업합니다. S3 버킷에 파일이 남아 있으면 Terraform이 버킷 삭제를 거부합니다. 발표가 끝난 뒤 자료 보관 여부를 결정하고 스택을 정리합니다. 한 대의 EC2로 구성하므로 장애 시에는 서비스가 일시 중단될 수 있습니다.
+
+### 승인 사례 벡터 검색
+
+Qdrant와 다국어 임베딩 서비스는 백엔드와 함께 실행되며 외부 포트를 공개하지 않습니다. 색인과 모델 캐시는 암호화 EBS의 `/var/lib/caife/qdrant`와 `/var/lib/caife/embedding-models`에 저장합니다. 임베딩 모델의 첫 다운로드에 시간이 걸릴 수 있으며 Qdrant가 준비되는 동안 키오스크는 기존 문자 검색을 사용합니다.

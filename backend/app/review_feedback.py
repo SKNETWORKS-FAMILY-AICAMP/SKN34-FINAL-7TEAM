@@ -12,6 +12,7 @@ from pathlib import Path
 from psycopg import Error as PostgresError
 
 from .review_postgres import connect_postgres, postgres_url
+from .vector_client import feedback_scores
 
 _snapshot = ContextVar("feedback_snapshot", default=None)
 _trace = ContextVar("feedback_trace", default=None)
@@ -88,6 +89,7 @@ def cart_signature(lines):
 
 
 def select_examples(text, state, history):
+    semantic = {}
     rows = _snapshot.get()
     if rows is None:
         try:
@@ -95,6 +97,10 @@ def select_examples(text, state, history):
         except (sqlite3.Error, PostgresError, OSError, ValueError):
             logging.getLogger(__name__).exception("Approved example lookup failed")
             return []
+        try:
+            semantic = feedback_scores(text, rows)
+        except (OSError, ValueError, KeyError, TypeError):
+            logging.getLogger(__name__).debug("Dense search unavailable; using lexical matching")
     query = normalized(text)
     query_grams = grams(text)
     cues = {i for i, expr in enumerate(CUES) if re.search(expr, query)}
@@ -105,9 +111,11 @@ def select_examples(text, state, history):
         features = grams(row["text"])
         lexical = len(query_grams & features) / max(1, len(query_grams | features))
         shared_cue = any(re.search(CUES[i], candidate) for i in cues)
-        if query != candidate and lexical < .13 and not shared_cue:
+        similarity = semantic.get(row["id"], 0)
+        if query != candidate and lexical < .13 and not shared_cue and not similarity:
             continue
         score = 2 * (query == candidate) + lexical + .35 * shared_cue + .25 * (row.get("authority") == "human")
+        score += 1.5 * similarity
         before = row.get("before", {})
         if before:
             score += .16 * (bool(before.get("cart")) == bool(state["cart"]))

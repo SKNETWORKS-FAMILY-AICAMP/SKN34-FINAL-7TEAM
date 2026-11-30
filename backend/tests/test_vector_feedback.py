@@ -1,0 +1,44 @@
+import os
+import unittest
+from unittest.mock import patch
+from urllib.error import URLError
+
+from app import review_feedback
+from app.vector_client import embedding_text, feedback_revision, feedback_scores
+
+
+class VectorFeedbackTests(unittest.TestCase):
+    def test_backend_rejects_deleted_or_replaced_vector_hits(self):
+        current = {"id": "kept", "text": "지금 승인된 질문"}
+        updated = {"id": "changed", "text": "새 버전"}
+        response = {"hits": [
+            {"id": "kept", "revision": feedback_revision(current), "score": .9},
+            {"id": "changed", "revision": "old", "score": .8},
+            {"id": "deleted", "revision": "old", "score": .7},
+        ]}
+        with patch.dict(os.environ, CAIFE_VECTOR_SEARCH_URL="http://vector-index:8090"):
+            with patch("app.vector_client.request_json", return_value=response):
+                self.assertEqual(feedback_scores("질문", [current, updated]), {"kept": .9})
+
+    def test_dense_hit_can_match_a_different_expression_and_snapshot_remains_blind(self):
+        row = {"id": "one", "text": "아이스 아메리카노 하나요", "authority": "human"}
+        with patch.object(review_feedback, "read_approved", return_value=[row]), patch.object(
+            review_feedback, "feedback_scores", return_value={"one": .8}
+        ) as scores:
+            selected = review_feedback.select_examples("아아 두 잔 주세요", {"cart": []}, [])
+            self.assertEqual([entry["text"] for entry in selected], [row["text"]])
+            with review_feedback.feedback_scope([]):
+                self.assertEqual(review_feedback.select_examples("아아 두 잔 주세요", {"cart": []}, []), [])
+            self.assertEqual(scores.call_count, 1)
+
+    def test_unavailable_vector_service_preserves_lexical_search(self):
+        row = {"id": "one", "text": "커피 보여 줘요"}
+        with patch.object(review_feedback, "read_approved", return_value=[row]), patch.object(
+            review_feedback, "feedback_scores", side_effect=URLError("offline")
+        ):
+            hits = review_feedback.select_examples("커피 보여 줘요", {"cart": []}, [])
+        self.assertEqual(hits, [{"text": row["text"]}])
+
+    def test_embedding_expands_common_menu_abbreviation_only(self):
+        self.assertEqual(embedding_text("아아 두 잔"), "아이스 아메리카노 두 잔")
+        self.assertEqual(embedding_text("디카페인 아메리카노"), "디카페인 아메리카노")

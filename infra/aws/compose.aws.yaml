@@ -19,6 +19,40 @@ services:
       interval: 3s
       timeout: 4s
       retries: 25
+  qdrant:
+    image: qdrant/qdrant:v1.17.1
+    volumes:
+      - /var/lib/caife/qdrant:/qdrant/storage
+    networks: [database]
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
+  vector-index:
+    build:
+      context: ../../backend
+      dockerfile: Vector.Dockerfile
+    env_file:
+      - path: /etc/caife/backend.env
+        format: raw
+    environment:
+      HF_HOME: /models
+      PYTHONDONTWRITEBYTECODE: "1"
+      OPENAI_API_KEY: ""
+    volumes:
+      - /var/lib/caife/embedding-models:/models
+    user: "10001:10001"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [default, database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+    restart: unless-stopped
+
   gateway:
     build:
       context: ../..
@@ -51,6 +85,7 @@ services:
       CAIFE_STORE_FACTS_FILE: /app/data/store/store.facts.json
       CAIFE_ORDER_DB_FILE: /app/data/orders/caife.sqlite3
       CAIFE_REVIEW_DB: /app/review_data/reviews.sqlite3
+      CAIFE_VECTOR_SEARCH_URL: http://vector-index:8090
     volumes:
       - /var/lib/caife/input/menus:/app/data/menus/mega:ro
       - /var/lib/caife/input/store:/app/data/store:ro
@@ -67,6 +102,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      vector-index:
+        condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import json, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/api/menus', timeout=4); assert json.load(r)['items']"]
       interval: 10s
@@ -80,6 +117,8 @@ services:
     env_file:
       - path: /etc/caife/backend.env
         format: raw
+    environment:
+      CAIFE_VECTOR_SEARCH_URL: http://vector-index:8090
     ports:
       - "127.0.0.1:8501:8501"
     volumes:

@@ -47,6 +47,12 @@ Docker Compose는 주문, 리뷰 실행, 감독자 피드백, 승인 사례와 �
 공용 연결 변수는 `CAIFE_DATABASE_URL`입니다. 독립 실행 백엔드에서 PostgreSQL 연결 주소를 지정하지 않으면 로컬 SQLite 설정으로 실행할 수 있습니다.
 
 
+## 승인 응대 사례 검색
+
+PostgreSQL은 승인 사례의 원본을 저장합니다. `vector-index`는 다국어 MiniLM 임베딩으로 승인된 질문을 벡터화하고, Qdrant는 384차원 코사인 검색을 수행합니다. 모델은 첫 실행 때 내려받아 별도 볼륨에 보관합니다. Qdrant에는 벡터, 사례 ID와 원본 버전만 저장합니다.
+
+색인은 15초 간격으로 새 승인·교체·삭제를 반영합니다. 키오스크가 결과를 사용할 때 PostgreSQL의 현재 원본과 버전을 확인하므로 취소되거나 이전 버전인 사례는 바로 제외됩니다. 벡터 서비스가 준비 중이거나 응답하지 않으면 기존 문자 검색으로 이어갑니다.
+
 ## Docker로 실행하기
 
 Docker Desktop을 실행하고 프로젝트 루트의 로컬 `.env`에 서로 다른 무작위 16진수 비밀번호를 `CAIFE_POSTGRES_ADMIN_PASSWORD`, `CAIFE_POSTGRES_PASSWORD`로 설정합니다. 다음 명령은 기존 SQLite 리뷰 볼륨을 준비하고 PostgreSQL을 시작합니다.
