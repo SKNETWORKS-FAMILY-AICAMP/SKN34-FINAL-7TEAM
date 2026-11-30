@@ -490,6 +490,10 @@ function App() {
     if (recognitionRef.current || assistantRequest.current || paymentBusy.current || receipt || !Recognition) return;
     cancelSpeech();
     if (!resume) {
+      if (screen === 'home') {
+        automaticSession.current = true;
+        silenceRetries.current = 0;
+      }
       setHeard('');
       setVoiceMessage('');
     }
@@ -639,7 +643,7 @@ function App() {
       recognitionRef.current.stop();
     } : () => startRecognition()}>
     <Icon name="mic" size={26}/>
-    {voicePhase === 'listening' ? '말하기 끝' : recording || voicePhase === 'thinking' ? '잠시만요' : '말하기'}
+    {voicePhase === 'listening' ? '말하기 끝' : recording || voicePhase === 'thinking' ? '잠시만요' : screen === 'home' ? '마이크 켜기' : '말하기'}
   </button>;
   const voiceIndicator = {
     listening: '듣고 있어요',
@@ -695,6 +699,7 @@ function App() {
             <span className="dialogue-label"><span className="dialogue-dot"/> CAIFE 안내</span>
             <div className="dialogue-log"><h1>어서 오세요!<br/>주문 도와드릴게요.</h1></div>
             {voiceFeedback}
+            {voiceButton}
             {assistantChoices}
           </div>
         </div>
