@@ -8,7 +8,7 @@
 .mk-brand strong { font-size:25px; letter-spacing:.02em; }
 .mk-brand small { font-size:13px; font-weight:700; opacity:.84; }
 .mk-home,.mk-tools button { min-height:44px; border:1px solid #a9beb1; border-radius:9px; padding:8px 12px; color:#fff; background:transparent; font-size:16px; font-weight:750; }
-.mk-home { justify-self:start; }.mk-tools { display:flex; justify-content:flex-end; gap:6px; }.mk-tools button[aria-pressed='true'] { background:#fff; color:#324c40; }
+.mk-home { justify-self:start; }.mk-tools { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:6px; }.mk-tools button:is([aria-pressed='true'],[aria-checked='true']) { background:#fff; color:#324c40; }
 .mk-tabs { display:flex; overflow-x:auto; scrollbar-width:thin; gap:0; padding:0 14px; background:#f5ede0; color:#324c40; border-bottom:1px solid #ddd5c7; }
 .mk-tabs button { flex:1 0 auto; min-height:57px; border:0; border-bottom:4px solid transparent; padding:11px 16px; background:none; color:#4d5049; font-size:17px; font-weight:800; white-space:nowrap; }
 .mk-tabs button.is-active { border-bottom-color:#b65f3b; color:#914626; }
@@ -146,7 +146,7 @@
 .order-guide {
   display: grid;
   flex: none;
-  grid-template-columns: 46px minmax(0, 1fr) auto;
+  grid-template-columns: 46px minmax(0, 1fr);
   gap: 10px;
   align-items: center;
   padding: 9px 11px;
@@ -184,8 +184,6 @@
   font-weight: 800;
 }
 .order-guide button:focus-visible { outline: 3px solid #a95736; outline-offset: 2px; }
-.order-guide .voice-order-button { min-height: 48px; font-size: 15px; padding: 5px 8px; }
-.order-guide .voice-order-button svg { width: 18px; height: 18px; }
 .large-text .order-guide .order-guide-message { font-size: 23px; }
 @media (max-width: 700px) {
   .mk-cart { padding: 8px 10px; }
@@ -195,10 +193,8 @@
   .mk-cart-checkout { grid-template-columns: auto 1fr; }
   .mk-cart-checkout strong { justify-self: end; font-size: 18px; }
   .mk-cart-checkout .mk-primary { font-size: 15px; }
-  .order-guide { grid-template-columns: 36px minmax(0, 1fr) auto; gap: 6px; padding: 7px; }
+  .order-guide { grid-template-columns: 36px minmax(0, 1fr); gap: 6px; padding: 7px; }
   .order-guide-avatar, .order-guide-avatar .caife-mascot { width: 35px; height: 35px; }
-  .order-guide .voice-order-button { max-width: 86px; gap: 4px; word-break: normal; }
-  .order-guide .voice-order-button svg { flex: none; }
 }
 @media (max-height: 570px) {
   .mk-page { height: auto; min-height: 100dvh; overflow: visible; }

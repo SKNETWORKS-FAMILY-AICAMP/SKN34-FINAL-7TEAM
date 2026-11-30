@@ -88,7 +88,7 @@ function OptionDialog({ item, onClose, onAdd, guide, optionDraft, setOptionDraft
 
 export default function MenuKiosk({
   items = [], loadState, onRetry, cart = [], onQuantityChange, speak, onHome, onCheckout, largeText, setLargeText,
-  slow, setSlow, speaking, stopSpeech, guide, menuView, onCategory, selectedItem, onSelectItem, onCloseItem,
+  slow, setSlow, speaking, stopSpeech, microphoneToggle, guide, menuView, onCategory, selectedItem, onSelectItem, onCloseItem,
   onAddItem, highlightedLine, onClear, optionDraft, setOptionDraft,
 }) {
   const { category } = menuView;
@@ -115,7 +115,7 @@ export default function MenuKiosk({
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   const total = cart.length && cart.every((item) => isPriceKnown(item.price)) ? priceText(cart.reduce((sum, item) => sum + item.price * item.quantity, 0)) : '총액 미확인';
   return <div className={`mk-page${largeText ? ' mk-large' : ''}`}>
-    <header className="mk-header"><div className="mk-header-row"><button onClick={onHome} className="mk-home">← {CONTROL_LABELS.start_home}</button><div className="mk-brand"><span>☕</span><strong>CAIFE</strong><small>함께 고르는 카페</small></div><div className="mk-tools"><button aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>{largeText ? textSizeControl(largeText).label : '가가 ' + textSizeControl(largeText).label}</button><button aria-pressed={slow} onClick={() => setSlow(!slow)}>{slow ? '보통 속도' : '천천히 듣기'}</button></div></div>
+    <header className="mk-header"><div className="mk-header-row"><button onClick={onHome} className="mk-home">← {CONTROL_LABELS.start_home}</button><div className="mk-brand"><span>☕</span><strong>CAIFE</strong><small>함께 고르는 카페</small></div><div className="mk-tools"><button aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>{largeText ? textSizeControl(largeText).label : '가가 ' + textSizeControl(largeText).label}</button><button aria-pressed={slow} onClick={() => setSlow(!slow)}>{slow ? '보통 속도' : '천천히 듣기'}</button>{microphoneToggle}</div></div>
       <nav ref={tabs} className="mk-tabs" aria-label="메뉴 분류">{categories.map((item) => <button key={item} aria-pressed={category === item} className={category === item ? 'is-active' : ''} onClick={() => onCategory(item)}>{item}</button>)}</nav></header>
     <main className="mk-menu" ref={menuScroll}><div className="mk-menu-title"><div><h1>{category === '전체' ? '어떤 메뉴를 드실까요?' : category}</h1></div><button className="mk-listen" disabled={loadState !== 'ready'} onClick={() => speak?.(visible.length ? `현재 페이지 메뉴입니다. ${visible.map((i) => i.name).join(', ')}.` : '표시할 메뉴가 없습니다.')}>🔊 메뉴 듣기</button>{speaking && <button className="mk-listen" onClick={stopSpeech}>음성 멈추기</button>}</div>
       <div className="mk-search"><label htmlFor="mk-query">메뉴 검색</label><input type="search" id="mk-query" value={search} placeholder="메뉴 이름이나 재료를 입력하세요" onChange={(event) => { setSearch(event.target.value); setPage(1); }}/></div>

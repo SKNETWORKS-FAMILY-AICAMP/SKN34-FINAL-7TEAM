@@ -11,6 +11,15 @@ import './styles/base.css';
 const VOICE_GREETING = '어서 오세요! 주문 도와드릴게요.';
 const START_WITH_CAMERA = new URLSearchParams(window.location.search).get('approach') !== 'off';
 const LISTEN_WINDOW_MS = 8500;
+const MICROPHONE_SETTING = 'caife.microphone';
+
+function readMicrophoneSetting() {
+  try {
+    return window.localStorage.getItem(MICROPHONE_SETTING) !== 'off';
+  } catch {
+    return true;
+  }
+}
 
 function Icon({ name, size = 24 }) {
   const paths = {
@@ -39,7 +48,7 @@ function Mascot() {
 }
 
 
-function OrderGuide({ message, heard, indicator, microphone, children }) {
+function OrderGuide({ message, heard, indicator, children }) {
   return <aside className="order-guide" aria-label="카이페 안내">
     <div className="order-guide-avatar" aria-hidden="true"><Mascot/></div>
     <div className="order-guide-copy">
@@ -48,7 +57,6 @@ function OrderGuide({ message, heard, indicator, microphone, children }) {
       <p className="order-guide-message" role="status">{message}</p>
       {children}
     </div>
-    {microphone}
   </aside>;
 }
 
@@ -109,6 +117,7 @@ function App() {
   const [afterVoiceAdd, setAfterVoiceAdd] = useState(false);
   const [chooseVoiceDining, setChooseVoiceDining] = useState(false);
   const [cameraEnabled, setCameraEnabled] = useState(START_WITH_CAMERA);
+  const [microphoneEnabled, setMicrophoneEnabled] = useState(readMicrophoneSetting);
   const speechRef = useRef(null);
   const recognitionRef = useRef(null);
   const recognitionTimer = useRef(null);
@@ -262,7 +271,7 @@ function App() {
     }
     setHeard('');
     setScreen('menu');
-    if (automaticSession.current || cameraEnabled) {
+    if (microphoneEnabled && Recognition) {
       automaticSession.current = true;
       voiceReply('드시고 싶은 메뉴를 골라 주세요.', true);
     } else {
@@ -276,7 +285,7 @@ function App() {
   const voiceReply = (message, waitForAnswer = false) => {
     orderHistory.current = [...orderHistory.current, { role: 'assistant', text: message.slice(0, 500) }].slice(-8);
     setVoiceMessage(message);
-    if (waitForAnswer && automaticSession.current) {
+    if (waitForAnswer && automaticSession.current && microphoneEnabled) {
       silenceRetries.current = 0;
       setVoicePhase('speaking');
       speak(message, () => {
@@ -502,14 +511,11 @@ function App() {
 
   useLayoutEffect(() => { transcriptHandler.current = handleAssistantTurn; });
 
-  const startRecognition = ({ resume = false } = {}) => {
-    if (recognitionRef.current || assistantRequest.current || paymentBusy.current || receipt || !Recognition) return;
+  const startRecognition = ({ resume = false, enabled = microphoneEnabled } = {}) => {
+    if (!enabled || recognitionRef.current || assistantRequest.current || paymentBusy.current || receipt || !Recognition) return;
     cancelSpeech();
     if (!resume) {
-      if (screen === 'home' || customerPresent.current) {
-        automaticSession.current = true;
-        silenceRetries.current = 0;
-      }
+      silenceRetries.current = 0;
       setHeard('');
       setVoiceMessage('');
     }
@@ -579,7 +585,7 @@ function App() {
     setGreetingPending(false);
     if (automaticSession.current) return;
     setHeard('');
-    automaticSession.current = true;
+    automaticSession.current = microphoneEnabled && Boolean(Recognition);
     voiceReply(VOICE_GREETING, true);
   });
   const detectNewCustomer = useEffectEvent(() => {
@@ -644,8 +650,9 @@ function App() {
   }, []);
   const clearCart = () => {
     if (screen === 'menu') {
+      const resumeVoice = automaticSession.current || customerPresent.current;
       resetVoice();
-      automaticSession.current = customerPresent.current;
+      automaticSession.current = microphoneEnabled && resumeVoice;
       pressScreenControl('clear_cart');
       return;
     }
@@ -657,24 +664,28 @@ function App() {
   const toggleCamera = () => {
     customerPresent.current = false;
     setGreetingPending(false);
-    stopAutomaticSession();
     setVoiceMessage('');
     setCameraEnabled((active) => !active);
   };
-  const recording = ['starting', 'listening', 'finishing'].includes(voicePhase);
-  const voiceButton = Recognition && <button type="button" className="voice-order-button"
-    disabled={voicePhase === 'starting' || voicePhase === 'finishing' || voicePhase === 'thinking'}
-    onClick={recording ? () => {
-      if (!recognitionRef.current) return;
-      setVoicePhase('finishing');
-      recognitionRef.current.stop();
-    } : () => startRecognition()}>
-    <Icon name="mic" size={26}/>
-    {voicePhase === 'listening' ? '말하기 끝' : recording || voicePhase === 'thinking' ? '잠시만요' : screen === 'home' ? '마이크 켜기' : '말하기'}
+  const toggleMicrophone = () => {
+    const enabled = !microphoneEnabled;
+    setMicrophoneEnabled(enabled);
+    try {
+      window.localStorage.setItem(MICROPHONE_SETTING, enabled ? 'on' : 'off');
+    } catch {
+      // Keep the in-memory setting when storage is unavailable.
+    }
+    automaticSession.current = enabled;
+    if (enabled) startRecognition({ enabled });
+    else if (recognitionRef.current || !assistantRequest.current) cancelRecognition();
+  };
+  const microphoneOn = Boolean(Recognition && microphoneEnabled);
+  const microphoneToggle = <button type="button" className="control-button microphone-toggle" role="switch"
+    aria-label="음성 주문 마이크" aria-checked={microphoneOn} disabled={!Recognition} onClick={toggleMicrophone}>
+    <Icon name="mic" size={20}/><span>마이크 {microphoneOn ? '켜짐' : '꺼짐'}</span>
   </button>;
   const voiceIndicator = {
     starting: '마이크 준비 중',
-    finishing: '말씀하신 내용 확인 중',
     thinking: '주문 내용 확인 중',
   }[voicePhase];
   const voiceStatus = voiceIndicator || voiceMessage || (!Recognition ? '이 브라우저에서는 화면을 눌러 주문해 주세요.' : '');
@@ -687,7 +698,7 @@ function App() {
         disabled={voicePhase === 'thinking'} onClick={() => { cancelRecognition(); void handleAssistantTurn(choice); }}>{choice}</button>)}
   </div>;
   const guide = <OrderGuide message={voiceMessage || '드시고 싶은 메뉴를 골라 주세요.'} heard={heard}
-    indicator={voiceIndicator} microphone={voiceButton}>
+    indicator={voiceIndicator}>
     {assistantChoices}
     {voiceDraft?.waitingFor === 'temperature' && !selectedItem && !checkout && !confirmHome && <>
       <p className="order-guide-pending">{voiceDraft.displayName}{voiceDraft.count ? ' ' + voiceDraft.count + '잔' : ''} · 온도 선택</p>
@@ -716,6 +727,7 @@ function App() {
           <button className="control-button" aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>가가 <span>{textSizeControl(largeText).label}</span></button>
           <button className="control-button" aria-pressed={slow} onClick={() => setSlow(!slow)}><Icon name="volume" size={20}/><span>{slow ? '보통 속도' : '천천히 듣기'}</span></button>
           <button type="button" className="control-button camera-toggle" role="switch" aria-label="카메라 접근 감지" aria-checked={cameraEnabled} onClick={toggleCamera}>카메라 {cameraEnabled ? '켜짐' : '꺼짐'}</button>
+          {microphoneToggle}
         </div>
       </header>
       <main className="kiosk-main"><section className="home-screen">
@@ -725,7 +737,6 @@ function App() {
             <span className="dialogue-label"><span className="dialogue-dot"/> CAIFE 안내</span>
             <div className="dialogue-log"><h1>어서 오세요!<br/>주문 도와드릴게요.</h1></div>
             {voiceFeedback}
-            {voiceButton}
             {assistantChoices}
           </div>
         </div>
@@ -739,7 +750,7 @@ function App() {
       cart={cart} onQuantityChange={adjustCartQuantity} speak={speak} onHome={() => pressScreenControl('start_home')}
       onCheckout={() => pressScreenControl('review_order')}
       largeText={largeText} setLargeText={setLargeText} slow={slow} setSlow={setSlow}
-      speaking={speaking} stopSpeech={stopSpeech} guide={checkout || confirmHome ? null : guide}
+      speaking={speaking} stopSpeech={stopSpeech} microphoneToggle={microphoneToggle} guide={checkout || confirmHome ? null : guide}
       menuView={menuView} onCategory={showCategory} selectedItem={selectedItem} onSelectItem={chooseItem}
       onCloseItem={() => pressScreenControl('cancel_options')} onAddItem={putInCart} highlightedLine={highlightedLine}
       onClear={clearCart} optionDraft={optionDraft} setOptionDraft={setOptionDraft}/>}
