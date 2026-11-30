@@ -557,7 +557,7 @@ function App() {
       automaticSession.current = false;
       setVoicePhase('idle');
       const errors = {
-        'not-allowed': '마이크 사용을 허용하거나 화면을 눌러 주문해 주세요.',
+        'not-allowed': '',
         'service-not-allowed': '음성 인식을 사용할 수 없어요. 화면을 눌러 주문해 주세요.',
         'audio-capture': '마이크를 찾지 못했어요. 화면을 눌러 주문해 주세요.',
         network: '음성 연결이 끊겼어요. 다시 시도하거나 화면을 눌러 주세요.',
