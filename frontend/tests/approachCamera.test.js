@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { observeApproach } from '../src/approachCamera.js';
+import { observeApproach } from '../src/features/voice/approachCamera.js';
 
 test('camera stays armed and reports a fresh arrival after the previous visitor leaves', async (t) => {
   let sample;

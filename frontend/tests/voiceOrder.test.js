@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { preferredKoreanVoice } from '../src/voiceOrder.js';
+import { preferredKoreanVoice } from '../src/features/order/voiceOrder.js';
 
 test('음성 목록 순서와 무관하게 선호 한국어 음성을 선택한다', () => {
   const legacy = { name: 'Microsoft Heami', lang: 'ko-KR', default: true };

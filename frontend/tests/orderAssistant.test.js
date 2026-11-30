@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EMPTY_CHECKOUT, EMPTY_OPTIONS, makeOrderTurn, prepareOrderDecision } from '../src/orderAssistant.js';
+import { EMPTY_CHECKOUT, EMPTY_OPTIONS, makeOrderTurn, prepareOrderDecision } from '../src/features/order/orderAssistant.js';
 
 const items = [
   { id: 'hot', name: '아메리카노', categories: ['커피'], group: '음료', temperature: 'HOT', price: 1700, option_groups: [] },

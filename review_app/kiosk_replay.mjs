@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const src = resolve(process.env.CAIFE_PROJECT_ROOT, 'frontend/src');
+const src = resolve(process.env.CAIFE_PROJECT_ROOT, 'frontend/src/features/order');
 const {makeOrderTurn, prepareOrderDecision, EMPTY_OPTIONS, EMPTY_CHECKOUT} =
   await import(pathToFileURL(resolve(src, 'orderAssistant.js')));
 const {addCartItem} = await import(pathToFileURL(resolve(src, 'voiceOrder.js')));

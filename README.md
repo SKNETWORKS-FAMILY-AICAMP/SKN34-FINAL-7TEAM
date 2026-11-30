@@ -6,7 +6,7 @@
 
 ## 주요 폴더
 
-- `frontend/src`: 첫 화면, 메뉴와 주문 화면, 음성 안내, 스타일
+- `frontend/src`: React·TypeScript 키오스크 (Vite). `features/order`는 메뉴·주문, `features/checkout`은 결제, `features/voice`는 음성 인식·안내, `ui`는 공통 화면 요소
 - `backend/app`: 메뉴·이미지·주문 저장과 서버 상태 API
 - `review_app`: 질문·예상 행동 검토와 사용자 평가 화면
 - `backend/tests`: 백엔드 API 테스트
@@ -124,7 +124,7 @@ GPT 판단을 실행할 때는 같은 주소에서 `mode: "decision"`과 `action
 
 실제 GPT 응답과 장바구니 연결을 확인하려면 Docker 실행 후 PowerShell에서 `$env:CAIFE_LIVE_TEST_URL = 'http://127.0.0.1:5173'`을 설정하고 `node --test frontend/tests/orderAssistant.live.test.js`를 실행합니다. GPT 요청 2회가 발생하며 주문 저장이나 결제는 진행하지 않습니다.
 
-키오스크는 [주문 동작의 형식과 검증](frontend/src/orderAssistant.js)을 기준으로 요청을 검사한 뒤 화면에 반영합니다. `node --test frontend/tests/orderAssistant.test.js`로 온도가 다른 두 잔 주문과 잘못된 응답을 검증할 수 있습니다.
+키오스크는 [주문 동작의 형식과 검증](frontend/src/features/order/orderAssistant.js)을 기준으로 요청을 검사한 뒤 화면에 반영합니다. `node --test frontend/tests/orderAssistant.test.js`로 온도가 다른 두 잔 주문과 잘못된 응답을 검증할 수 있습니다.
 
 ## 데이터 전처리
 

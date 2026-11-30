@@ -4,6 +4,7 @@
 !frontend/package-lock.json
 !frontend/index.html
 !frontend/vite.config.js
+!frontend/tsconfig.json
 !frontend/src/
 !frontend/src/**
 !infra/

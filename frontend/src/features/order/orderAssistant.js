@@ -1,5 +1,5 @@
 import { addCartItem, cartLineId } from './voiceOrder.js';
-import { PAYMENT_OPTIONS, paymentLabel } from './payment.js';
+import { PAYMENT_OPTIONS, paymentLabel } from '../checkout/payment.js';
 
 export const EMPTY_OPTIONS = { quantity: 1, choices: {} };
 export const EMPTY_CHECKOUT = { step: 'review', supplies: [], payment: null };
