@@ -13,8 +13,6 @@ type Props = {
   cameraEnabled: boolean;
   toggleCamera: () => void;
   microphoneToggle: ReactNode;
-  voiceFeedback: ReactNode;
-  assistantChoices: ReactNode;
   selectDining: (mode: Dining) => void;
   cart: CartLine[];
   clearCart: () => void;
@@ -26,7 +24,7 @@ const priceText = (price: number | null) => typeof price === 'number' ? `${price
 
 export default function HomeScreen({
   largeText, setLargeText, slow, setSlow, cameraEnabled, toggleCamera, microphoneToggle,
-  voiceFeedback, assistantChoices, selectDining, cart, clearCart, adjustCartQuantity, openCheckout,
+  selectDining, cart, clearCart, adjustCartQuantity, openCheckout,
 }: Props) {
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   const total = cart.every((item) => typeof item.price === 'number')
@@ -47,10 +45,7 @@ export default function HomeScreen({
         <div className="assistant-stage">
           <div className="mascot-halo"><Mascot/></div>
           <div className="dialogue-card">
-            <span className="dialogue-label"><span className="dialogue-dot"/> CAIFE 안내</span>
-            <div className="dialogue-log"><h1>어서 오세요!<br/>주문 도와드릴게요.</h1></div>
-            {voiceFeedback}
-            {assistantChoices}
+            <div className="dialogue-log"><h1>어서 오세요!<br/>주문 도와드릴게요!</h1></div>
           </div>
         </div>
         <div className="home-actions">

@@ -16,7 +16,7 @@ import Button from './ui/Button';
 import Dialog from './ui/Dialog';
 import type { ReactNode } from 'react';
 
-const VOICE_GREETING = '어서 오세요! 주문 도와드릴게요.';
+const VOICE_GREETING = '어서 오세요! 주문 도와드릴게요!';
 const VOICE_INDICATORS: Partial<Record<VoicePhase, string>> = {
   starting: '마이크 준비 중',
   thinking: '주문 내용 확인 중',
@@ -432,11 +432,6 @@ export default function App() {
     <Icon name="mic" size={20}/><span>마이크 {microphoneOn ? '켜짐' : '꺼짐'}</span>
   </Button>;
   const voiceIndicator = VOICE_INDICATORS[voicePhase];
-  const voiceStatus = voiceIndicator || voiceMessage || (!recognitionSupported ? '이 브라우저에서는 화면을 눌러 주문해 주세요.' : '');
-  const voiceFeedback = (voiceStatus || heard) && <div className="voice-feedback" role="status">
-    {heard && <p className="voice-heard">들었어요: {heard}</p>}
-    {voiceStatus && voiceStatus !== VOICE_GREETING && <p>{voiceStatus}</p>}
-  </div>;
   const assistantChoices = assistantPending && assistantPending.choices.length > 0 && !confirmHome && <div className="order-guide-choices">
       {assistantPending.choices.map((choice) => <Button type="button" key={choice}
         disabled={voicePhase === 'thinking'} onClick={() => { cancelRecognition(); void handleAssistantTurn(choice); }}>{choice}</Button>)}
@@ -465,7 +460,7 @@ export default function App() {
   return <div className={`kiosk-shell${screen === 'home' ? ' is-home' : ''}${largeText ? ' large-text' : ''}`}>
     {screen === 'home' ? <HomeScreen largeText={largeText} setLargeText={setLargeText} slow={slow} setSlow={setSlow}
       cameraEnabled={cameraEnabled} toggleCamera={toggleCamera} microphoneToggle={microphoneToggle}
-      voiceFeedback={voiceFeedback} assistantChoices={assistantChoices} selectDining={selectDining}
+      selectDining={selectDining}
       cart={cart} clearCart={clearCart} adjustCartQuantity={adjustCartQuantity} openCheckout={openCheckout}/> : <MenuKiosk items={items} loadState={loadState} onRetry={retry}
       cart={cart} onQuantityChange={adjustCartQuantity} speak={speak} onHome={() => pressScreenControl('start_home')}
       onCheckout={() => pressScreenControl('review_order')}
