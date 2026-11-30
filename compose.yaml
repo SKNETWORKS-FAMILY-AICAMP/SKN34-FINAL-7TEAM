@@ -8,6 +8,7 @@ services:
       CAIFE_STORE_FACTS_FILE: /app/data/store/store.facts.json
       CAIFE_REVIEW_DB: /app/review_data/reviews.sqlite3
       CAIFE_ORDER_DB_FILE: /app/data/orders/caife.sqlite3
+      CAIFE_ORDER_DATABASE_URL: "${CAIFE_ORDER_DATABASE_URL:-}"
     ports:
       - "127.0.0.1:${CAIFE_BACKEND_PORT:-8000}:8000"
     volumes:

@@ -178,7 +178,7 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
     result = {"version": turn.version, "mode": "decision"}
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if key:
-        from .main import get_menus  # Use the same authoritative catalog as the kiosk.
+        from .menus import get_menus  # Use the same authoritative catalog as the kiosk.
 
         catalog = get_menus()["items"]
         by_id = {item["id"]: item for item in catalog}

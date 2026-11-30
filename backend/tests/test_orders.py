@@ -9,7 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 from app.main import app
 
@@ -27,10 +30,13 @@ class OrderApiTests(unittest.TestCase):
             {"id": "unknown", "name": "가격 미확인", "price": None},
         ], ensure_ascii=False), encoding="utf-8")
         environment = patch.dict(os.environ, {
-            "CAIFE_MENU_DATA_FILE": str(self.menus), "CAIFE_ORDER_DB_FILE": str(self.db)
-        })
+            "CAIFE_MENU_DATA_FILE": str(self.menus), "CAIFE_ORDER_DB_FILE": str(self.db),
+            "CAIFE_ORDER_DATABASE_URL": "",
+        }, clear=False)
         environment.start()
         self.addCleanup(environment.stop)
+        self.migration = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        command.upgrade(self.migration, "head")
         self.client = TestClient(app)
         self.order = {"request_id": str(uuid4()), "dining": "포장",
                       "items": [{"menu_id": "coffee", "quantity": 2},
@@ -75,6 +81,46 @@ class OrderApiTests(unittest.TestCase):
         self.assertEqual({response.json()["order_number"] for response in responses}, {"002"})
         self.assertEqual(self.client.post(endpoint, json=self.order).json(), first.json())
         self.assertEqual(self.count(), 2)
+
+    def test_concurrent_kiosks_assign_one_number_per_request(self):
+        endpoint = "/api/orders/complete"
+        orders = [{**self.order, "request_id": str(uuid4())} for _ in range(8)]
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            responses = list(pool.map(lambda order: self.client.post(endpoint, json=order), orders * 3))
+        for response in responses:
+            self.assertEqual(response.status_code, 200, response.text)
+
+        expected_numbers = {f"{number:03d}" for number in range(1, len(orders) + 1)}
+        self.assertEqual({response.json()["order_number"] for response in responses}, expected_numbers)
+        for first, second, third in zip(responses, responses[8:], responses[16:]):
+            self.assertEqual(first.json(), second.json())
+            self.assertEqual(first.json(), third.json())
+        self.assertEqual(self.count(), len(orders))
+
+    def test_legacy_receipt_and_number_survive_migration(self):
+        legacy = self.db.with_name("legacy.sqlite3")
+        endpoint = "/api/orders/complete"
+        payload = {**self.order, "items": [{**item, "options": []} for item in self.order["items"]]}
+        fingerprint = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        receipt = {
+            "order_id": str(uuid4()), "request_id": payload["request_id"], "total": 7500,
+            "payment_status": "simulated", "status": "completed", "order_number": "007",
+        }
+        with closing(sqlite3.connect(legacy)) as db, db:
+            db.execute("CREATE TABLE orders (request_id TEXT PRIMARY KEY, payload TEXT NOT NULL, result TEXT NOT NULL)")
+            db.execute("CREATE TABLE order_numbers (number INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL UNIQUE)")
+            db.execute("INSERT INTO orders VALUES (?, ?, ?)", (payload["request_id"], fingerprint, json.dumps(receipt)))
+            db.execute("INSERT INTO order_numbers VALUES (?, ?)", (7, payload["request_id"]))
+
+        with patch.dict(os.environ, CAIFE_ORDER_DB_FILE=str(legacy)):
+            command.upgrade(self.migration, "head")
+            command.upgrade(self.migration, "head")
+            retry = self.client.post(endpoint, json=self.order)
+            self.assertEqual(retry.status_code, 200, retry.text)
+            self.assertEqual(retry.json(), receipt)
+            fresh = self.client.post(endpoint, json={**self.order, "request_id": str(uuid4())})
+            self.assertEqual(fresh.status_code, 200, fresh.text)
+            self.assertEqual(fresh.json()["order_number"], "008")
 
     def test_changed_retry_is_rejected(self):
         self.assertEqual(self.client.post("/api/orders", json=self.order).status_code, 200)
@@ -233,7 +279,8 @@ class OrderApiTests(unittest.TestCase):
         self.assertEqual(self.count(), 0)
 
     def test_storage_failure_is_reported(self):
-        with patch("app.main.sqlite3.connect", side_effect=sqlite3.OperationalError("private path")):
+        error = OperationalError(None, None, RuntimeError("private path"))
+        with patch("app.order_storage.order_engine", side_effect=error):
             response = self.client.post("/api/orders", json=self.order)
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("private path", response.text)

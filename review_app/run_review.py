@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts/preprocessing"))
 from backend.app.assistant_turn import OrderAssistantTurn, assistant_turn, catalog_context
 from backend.app.openai_order import REPLY_PROTOCOL, RESPONSE_BOUNDARIES
-from backend.app.main import get_menus
+from backend.app.menus import get_menus
 from backend.app.provider_usage import observe_usage, before_request
 from batch_meter import settle, price_nanodollars, review_model
 from backend.app.review_feedback import feedback_scope

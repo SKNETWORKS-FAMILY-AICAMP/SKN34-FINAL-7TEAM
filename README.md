@@ -38,9 +38,12 @@ python scripts/mega/import_prices.py --workbook <가격입력엑셀경로> --men
 
 ## 주문 저장
 
-`POST /api/orders`는 메뉴 ID, 수량, 이용 방법, 일회용품, 결제 방법과 화면에 표시한 금액을 받아 서버의 메뉴 가격과 비교한 뒤 주문을 저장합니다. 동일한 요청 ID의 재시도는 기존 주문을 반환합니다. 주문은 SQLite에 `결제 대기` 상태로 저장되며 결제 승인이나 매장 POS 전송을 의미하지 않습니다.
+`POST /api/orders`는 결제 대기 주문을 저장하고, `POST /api/orders/complete`는 키오스크 결제 완료 처리와 주문번호를 기록합니다. 두 경로 모두 서버에서 메뉴, 옵션, 금액을 검증합니다. 동일한 요청 ID와 내용의 재시도에는 같은 영수증을 반환하며, 같은 ID로 주문 내용이나 결제 단계가 달라지면 HTTP 409를 반환합니다. 실제 결제 승인이나 POS 전송은 연결되어 있지 않습니다.
 
-기본 저장 위치는 `data/orders/caife.sqlite3`이며, `CAIFE_ORDER_DB_FILE` 환경변수로 변경할 수 있습니다. Docker 실행 시 `data/orders` 폴더를 쓰기 볼륨으로 연결합니다. 메뉴 데이터와 주문 데이터는 Git에 포함하지 않습니다. 음료의 공통 옵션과 샷 선택은 사용자 제공 참고 사진을 바탕으로 확장한 CAIFE 초기 설정입니다. 캔음료와 푸드는 별도 옵션 없이 수량을 선택합니다. 서버는 설정된 옵션과 가격을 기준으로 검증합니다. 현재 화면은 주문 저장을 실행하지 않으며 실제 결제 서비스도 연결되지 않았습니다.
+주문 저장은 SQLAlchemy로 처리하고 스키마는 Alembic으로 관리합니다. 기본 SQLite 경로는 `data/orders/caife.sqlite3`이며 `CAIFE_ORDER_DB_FILE`로 변경할 수 있습니다. 최초 마이그레이션은 기존 SQLite 주문과 발급 번호를 그대로 사용합니다. 여러 키오스크에서 주문을 받는 환경은 같은 PostgreSQL DB를 바라보도록 `CAIFE_ORDER_DATABASE_URL`에 `postgresql+psycopg://사용자:비밀번호@호스트/데이터베이스` 형식의 연결 주소를 설정합니다. 결제 완료 번호는 DB에서 발급하며 실패나 롤백으로 번호가 건너뛸 수 있습니다.
+
+Docker의 백엔드는 시작할 때 `alembic upgrade head`를 실행합니다. 여러 백엔드 인스턴스를 배포할 때는 트래픽을 받기 전에 마이그레이션을 한 번 완료하세요. PostgreSQL URL을 설정하면 저장 대상이 바뀌며, 기존 SQLite 주문의 PostgreSQL 이관은 별도 작업입니다.
+
 
 ## Docker로 실행하기
 
@@ -86,6 +89,7 @@ cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+python -m alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
