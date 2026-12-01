@@ -353,7 +353,14 @@ function updateList(){
     }
   });
 }
+function showCurve(on){
+  el('curve-panel').hidden=!on; el('workspace').hidden=on;
+  el('curve-tab').setAttribute('aria-pressed',String(on));
+  if(on){el('inbox-tab').setAttribute('aria-pressed','false');el('history-tab').setAttribute('aria-pressed','false');loadCurve();}
+  else{el('inbox-tab').setAttribute('aria-pressed',String(view==='평가 대기'));el('history-tab').setAttribute('aria-pressed',String(view==='평가 기록'));}
+}
 function switchView(next, reload=true){
+  if(!el('curve-panel').hidden){showCurve(false);if(view===next)return;}
   if(view===next && reload)return;
   view=next;page=1;filter='';
   if(reload)updateList();
@@ -361,6 +368,65 @@ function switchView(next, reload=true){
 el('inbox-tab').onclick=()=>switchView('평가 대기');
 el('history-tab').onclick=()=>switchView('평가 기록');
 el('list-retry').onclick=updateList;
+el('curve-tab').onclick=()=>showCurve(true);
+const SERIES={hit:'#2f6fb0',lexical:'#9aa7b1',state:'#245b40',judge:'#c07a12',median:'#245b40',p95:'#b5473a'};
+function lineChart(target,series,{max,unit}){
+  const W=520,H=260,L=46,R=12,T=14,B=34,ns='http://www.w3.org/2000/svg';
+  const xs=series.flatMap(s=>s.points.map(p=>p[0]));
+  const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('role','img');
+  const add=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);if(text!=null)e.textContent=text;svg.append(e);return e;};
+  if(!xs.length){target.replaceChildren(node('p','아직 기록이 없습니다.'));return;}
+  const xMax=Math.max(100,...xs), yMax=max??Math.max(1,...series.flatMap(s=>s.points.map(p=>p[1])))*1.15;
+  const x=v=>L+(W-L-R)*v/xMax, y=v=>H-B-(H-T-B)*v/yMax;
+  for(let i=0;i<=4;i++){const v=yMax*i/4;add('line',{x1:L,x2:W-R,y1:y(v),y2:y(v),stroke:'#e3e9e5'});
+    add('text',{x:L-6,y:y(v)+4,'text-anchor':'end','font-size':11,fill:'#496153'},unit==='%'?Math.round(v*100)+'%':v.toFixed(1));}
+  const ticks=[...new Set(xs)].sort((a,b)=>a-b);
+  for(const t of ticks)add('text',{x:x(t),y:H-B+16,'text-anchor':'middle','font-size':11,fill:'#496153'},t);
+  add('text',{x:(L+W-R)/2,y:H-4,'text-anchor':'middle','font-size':11,fill:'#496153'},'승인 사례 수 (건)');
+  for(const s of series){
+    if(!s.points.length)continue;
+    const pts=[...s.points].sort((a,b)=>a[0]-b[0]);
+    add('polyline',{points:pts.map(p=>x(p[0])+','+y(p[1])).join(' '),fill:'none',stroke:s.color,'stroke-width':2.5,'stroke-dasharray':s.dash??''});
+    for(const p of pts){const c=add('circle',{cx:x(p[0]),cy:y(p[1]),r:4,fill:s.color});
+      const t=document.createElementNS(ns,'title');t.textContent=s.name+' · '+p[0]+'건 · '+(unit==='%'?(p[1]*100).toFixed(1)+'%':p[1].toFixed(2)+'초');c.append(t);}
+  }
+  const legend=node('div','');legend.className='curve-legend';
+  for(const s of series){const i=node('span',s.name);i.style.setProperty('--c',s.color);legend.append(i);}
+  target.replaceChildren(svg,legend);
+}
+let retrievalCache=null;
+async function loadCurve(recompute=false){
+  try{
+    const c=await api('/api/curve');
+    if(recompute||!retrievalCache)retrievalCache=await api('/api/curve/retrieval').catch(e=>({error:e.message}));
+    const done=c.points.filter(p=>p.status==='완료'&&p.summary?.completed);
+    el('curve-status').textContent='현재 승인 사례 '+c.approved+'건 · 다음 자동 평가 '+c.next+'건'+(c.running?' · '+c.running:'')+(c.error?' · '+c.error:'')+(retrievalCache?.error?' · 검색 품질: '+retrievalCache.error:'');
+    el('curve-now').disabled=el('curve-backfill').disabled=Boolean(c.running);
+    const rate=(p,k)=>[p.approved,(p.summary[k]??0)/p.summary.completed];
+    const table=retrievalCache?.table??[];
+    lineChart(el('curve-accuracy'),[
+      {name:'검색 Hit@3 (벡터+문자)',color:SERIES.hit,points:table.filter(r=>r.retrieval==='벡터+문자').map(r=>[r.approved,r.hit_at_3])},
+      {name:'검색 Hit@3 (문자만)',color:SERIES.lexical,dash:'5 4',points:table.filter(r=>r.retrieval==='문자만').map(r=>[r.approved,r.hit_at_3])},
+      {name:'GPT 상태 일치율',color:SERIES.state,points:done.map(p=>rate(p,'state_match'))},
+      {name:'GPT 판정 통과율',color:SERIES.judge,dash:'2 3',points:done.map(p=>rate(p,'passed'))},
+    ],{max:1,unit:'%'});
+    lineChart(el('curve-speed'),[
+      {name:'중앙값',color:SERIES.median,points:done.filter(p=>p.summary.median_ms!=null).map(p=>[p.approved,p.summary.median_ms/1000])},
+      {name:'p95',color:SERIES.p95,dash:'5 4',points:done.filter(p=>p.summary.p95_ms!=null).map(p=>[p.approved,p.summary.p95_ms/1000])},
+    ],{unit:'s'});
+    const t=node('table','');t.className='comparison-table';
+    const h=t.createTHead().insertRow();for(const v of ['승인 사례','방식','상태 일치','판정 통과','중앙값','p95','비용'])h.append(node('th',v));
+    const kinds={auto:'자동 100건',manual:'수동',backfill:'곡선 재현'};
+    for(const p of c.points){const r=t.createTBody().insertRow(),s=p.summary??{};
+      for(const v of [p.approved+'건',kinds[p.kind]??p.kind,p.status==='완료'?s.state_match+'/'+s.completed:p.status,p.status==='완료'?s.passed+'/'+s.completed:'—',
+        s.median_ms!=null?(s.median_ms/1000).toFixed(2)+'초':'—',s.p95_ms!=null?(s.p95_ms/1000).toFixed(2)+'초':'—',s.completed?cost([s]):'—'])r.append(node('td',v));}
+    el('curve-table').replaceChildren(t);
+    if(c.running&&!el('curve-panel').hidden)setTimeout(()=>loadCurve(),5000);
+  }catch(e){el('curve-status').textContent=e.message;}
+}
+el('curve-now').onclick=()=>api('/api/curve',{mode:'now'}).then(r=>{el('notice').textContent='GPT 평가 '+r.planned+'건을 시작했습니다.';loadCurve();}).catch(e=>el('notice').textContent=e.message);
+el('curve-backfill').onclick=()=>api('/api/curve',{mode:'backfill'}).then(r=>{el('notice').textContent='곡선 재현 GPT 평가 '+r.planned+'건을 시작했습니다.';loadCurve();}).catch(e=>el('notice').textContent=e.message);
+el('curve-retrieval-run').onclick=()=>{el('curve-status').textContent='검색 품질을 계산하는 중입니다…';loadCurve(true);};
 el('filter').onchange=()=>{filter=el('filter').value;page=1;updateList();};
 el('prev-page').onclick=()=>{page--;updateList();};
 el('next-page').onclick=()=>{page++;updateList();};

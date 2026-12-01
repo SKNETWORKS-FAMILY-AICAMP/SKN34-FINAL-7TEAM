@@ -56,6 +56,14 @@ aside .panel + .panel,main>.panel {margin-top:16px}
 .queue-time { display:block; font-size:.82rem; color:#496153; margin-top:4px; }
 #queue button[aria-pressed="true"] { border-color:#83a48d; }
 .supervisor .review-note { margin-inline-start:0; }
+.curve { margin-top:12px; }
+.curve-actions { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+.curve-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; }
+.curve-grid figure { margin:0; }
+.curve-grid figcaption { font-weight:600; margin-bottom:6px; }
+.curve-grid svg { width:100%; height:auto; background:#fbfcfb; border:1px solid #d6e0d9; border-radius:8px; }
+.curve-legend { display:flex; flex-wrap:wrap; gap:12px; font-size:.85rem; margin-top:4px; }
+.curve-legend span::before { content:""; display:inline-block; width:12px; height:3px; margin-right:6px; vertical-align:middle; background:var(--c); }
 .comparison-table { width:100%; border-collapse:collapse; margin:8px 0 12px; font-variant-numeric:tabular-nums; }
 .comparison-table th,.comparison-table td { border-bottom:1px solid #d6e0d9; padding:6px 8px; text-align:right; }
 .comparison-table th:first-child,.comparison-table td:first-child { text-align:left; }

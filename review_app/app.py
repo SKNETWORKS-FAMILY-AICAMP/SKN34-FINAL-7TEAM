@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from run_review import db, router as run_router
 from comparisons import router as comparison_router
 import automatic
+import rag_curve
 from backend.app.review_feedback import normalized
 from holdout import RESERVED
 from store import ACTIONS, DB_ERRORS, approved_jsonl, get_reviews, load_questions, save_review
@@ -21,6 +22,7 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(run_router)
 app.include_router(comparison_router)
 app.include_router(automatic.router)
+app.include_router(rag_curve.router)
 
 
 @app.on_event("startup")
@@ -32,6 +34,7 @@ def register_training_keys():
                         [(r["key"],) for r in rows if r["split"] == "train"])
     automatic.initialize()
     automatic.wake()
+    rag_curve.initialize()
 
 
 app.mount("/assets", StaticFiles(directory=static_dir), name="assets")

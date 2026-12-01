@@ -108,7 +108,7 @@ def persist(rid, report):
 @router.get("")
 def comparisons():
     with closing(review.db()) as con:
-        rows = con.execute("SELECT report FROM paired_evaluations ORDER BY rowid DESC LIMIT 20").fetchall()
+        rows = con.execute("SELECT report FROM paired_evaluations WHERE id NOT LIKE 'curve:%' ORDER BY rowid DESC LIMIT 20").fetchall()
     return {"cases":{k:title for k,(title,_) in CASES.items()}, "reports":[json.loads(row[0]) for row in rows]}
 
 

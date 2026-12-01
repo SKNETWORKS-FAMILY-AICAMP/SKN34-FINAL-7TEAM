@@ -1,0 +1,156 @@
+"""승인 사례 100건마다 같은 고정 발화로 평가를 실행해 RAG 성장 곡선을 쌓는다.
+
+곡선 점은 기존 paired_evaluations 테이블에 id `curve:<승인 건수>`로 저장하여 스키마를 바꾸지 않는다.
+검색 품질(Hit@3·MRR)은 GPT 없이 색인 서비스가 계산하고, 정확도·속도는 고정 발화 7개를 GPT로 실행해 잰다.
+"""
+import json
+import logging
+import os
+import random
+import threading
+from contextlib import closing
+from uuid import NAMESPACE_URL, uuid5
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+import comparisons
+import run_review as review
+from backend.app.review_feedback import normalized, read_approved
+from backend.app.vector_client import request_json
+from holdout import CASES, RESERVED
+
+STEP = 100
+CHECK_SECONDS = 60
+router = APIRouter(prefix="/api/curve")
+lock = threading.Lock()
+logger = logging.getLogger(__name__)
+state = {"running": None, "error": ""}
+
+
+def examples():
+    return [r for r in read_approved() if normalized(r["text"]) not in RESERVED]
+
+
+def points():
+    with closing(review.db()) as con:
+        rows = con.execute("SELECT report FROM paired_evaluations WHERE id LIKE 'curve:%'").fetchall()
+    reports = [json.loads(r[0]) for r in rows]
+    return sorted(reports, key=lambda r: (r["approved"], r.get("kind") != "auto"))
+
+
+def retrieval():
+    url = os.environ.get("CAIFE_VECTOR_SEARCH_URL", "").rstrip("/")
+    if not url:
+        return None
+    try:
+        return request_json(url + "/evaluate", body={"sizes": "every100", "seeds": 3}, timeout=300)
+    except (OSError, ValueError, KeyError) as error:
+        logger.warning("Retrieval curve failed (%s)", type(error).__name__)
+        return None
+
+
+def run_point(size, kind, pool):
+    """pool의 앞 size건만 참고 사례로 넣고 고정 발화 7개를 실행한다."""
+    pid = f"curve:{size}"
+    subset = pool[:size]
+    report = {"id": pid, "kind": kind, "approved": size, "status": "진행 중",
+              "model": review.review_model("action_generator"), "results": [], "summary": {}}
+    with closing(review.db()) as con, con:
+        con.execute("INSERT INTO paired_evaluations(id,report) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET report=excluded.report",
+                    (pid, review.encode(report)))
+    items = review.get_menus()["items"]
+    for key in CASES:
+        metering = str(uuid5(NAMESPACE_URL, f"caife:curve:{size}:{kind}:{key}"))
+        report["results"].append({"key": key, "title": CASES[key][0], "run": comparisons.evaluate(metering, key, items, subset)})
+    report["summary"] = comparisons.summarize([{"run": r["run"]} for r in report["results"]], "run")
+    report["status"] = "완료"
+    with closing(review.db()) as con, con:
+        con.execute("UPDATE paired_evaluations SET report=? WHERE id=?", (review.encode(report), pid))
+
+
+def run_job(sizes, kind):
+    try:
+        pool = examples()
+        if kind == "backfill":
+            random.Random(0).shuffle(pool)  # 전후 비교 곡선과 같은 순서로 누적을 재현한다.
+        done = {p["approved"] for p in points() if p["status"] == "완료"}
+        for size in sizes:
+            if size in done and kind != "manual":
+                continue
+            state["running"] = f"사례 {size}건 평가 중"
+            run_point(min(size, len(pool)), kind, pool)
+        state["error"] = ""
+    except Exception as error:  # 백그라운드 작업이 멈춘 이유만 화면에 남긴다.
+        logger.exception("RAG curve job failed")
+        state["error"] = "평가 중단 · " + type(error).__name__
+    finally:
+        state["running"] = None
+        lock.release()
+
+
+def start(sizes, kind):
+    if not lock.acquire(blocking=False):
+        return False
+    threading.Thread(target=run_job, args=(sizes, kind), name="caife-rag-curve", daemon=True).start()
+    return True
+
+
+def due():
+    """새로 넘긴 100건 단위 중 아직 기록이 없는 마지막 단위를 돌려준다."""
+    milestone = len(examples()) // STEP * STEP
+    if milestone < STEP or not os.environ.get("OPENAI_API_KEY"):
+        return None
+    recorded = {p["approved"] // STEP * STEP for p in points()}
+    return milestone if milestone not in recorded else None
+
+
+def watch(stop):
+    while not stop.wait(CHECK_SECONDS):
+        try:
+            milestone = due()
+            if milestone:
+                start([milestone], "auto")
+        except Exception as error:
+            logger.warning("RAG curve check failed (%s)", type(error).__name__)
+
+
+def initialize():
+    stop = threading.Event()
+    threading.Thread(target=watch, args=(stop,), name="caife-rag-curve-watch", daemon=True).start()
+    return stop
+
+
+class Run(BaseModel):
+    mode: str = "now"  # now: 현재 전체 사례로 1점, backfill: 0부터 100건 간격으로 과거 곡선 재현
+
+
+@router.get("")
+def curve():
+    total = len(examples())
+    return {"step": STEP, "approved": total, "next": (total // STEP + 1) * STEP, "running": state["running"],
+            "error": state["error"], "points": points(), "cases": len(CASES)}
+
+
+@router.get("/retrieval")
+def retrieval_curve():
+    result = retrieval()
+    if result is None:
+        raise HTTPException(503, "검색 색인 서비스에 연결하지 못했습니다.")
+    return result
+
+
+@router.post("")
+def run(body: Run):
+    total = len(examples())
+    if not total:
+        raise HTTPException(409, "주문 사례를 먼저 한 건 승인해 주세요.")
+    if body.mode == "backfill":
+        sizes, kind = [*range(0, total, STEP), total], "backfill"
+    elif body.mode == "now":
+        sizes, kind = [total], "manual"
+    else:
+        raise HTTPException(422, "실행 방식을 선택해 주세요.")
+    if not start(sizes, kind):
+        raise HTTPException(409, "RAG 곡선 평가가 이미 실행 중입니다.")
+    return {"planned": len(sizes) * len(CASES)}

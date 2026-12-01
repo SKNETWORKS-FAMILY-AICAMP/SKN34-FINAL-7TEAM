@@ -82,6 +82,30 @@ class FeedbackTest(unittest.TestCase):
             self.assertEqual(sorted(seen),[("low",1),("low",1),("medium",1),("medium",1)])
             self.assertTrue(all(report["summary"][a["key"]]["state_match"]==1 for a in report["arms"]))
 
+    def test_rag_curve_runs_every_hundred_and_backfills_points(self):
+        import rag_curve
+        def decide(key,payload):
+            if not payload["state"]["cart"]:
+                return {"actions":[],"customer_reply":"무엇을 도와드릴까요?"}
+            corrected=bool(payload.get("approved_examples"))
+            return {"actions":[{"type":"set_cart_quantity","line_id":payload["state"]["cart"][0]["line_id"],
+                                "quantity":1 if corrected else 3}],"customer_reply":None}
+        with patch.object(planner,"decide_order",side_effect=decide), patch.object(review,"agent",return_value={"verdict":"통과","reason":"검증"}):
+            review.approve(self.rid,review.Approval(kind="quantity",quantity=1,feedback="최종 수량으로 바꾸세요."))
+            self.assertIsNone(rag_curve.due())
+            with patch.object(rag_curve,"STEP",1):
+                self.assertEqual(rag_curve.due(),1)
+                rag_curve.lock.acquire()
+                rag_curve.run_job([0,1],"backfill"); self.assertEqual(rag_curve.state["error"],"")
+                self.assertIsNone(rag_curve.due())
+            curve=rag_curve.curve()
+            self.assertEqual([p["approved"] for p in curve["points"]],[0,1])
+            quantity=[r for r in curve["points"][1]["results"] if r["key"]=="quantity"][0]
+            self.assertEqual(quantity["run"]["status"],"통과")
+            self.assertTrue(all(p["summary"]["completed"]==len(CASES) for p in curve["points"]))
+            self.assertFalse(any(r["id"].startswith("curve:") for r in comparisons.comparisons()["reports"]))
+            self.assertTrue(rag_curve.lock.acquire(blocking=False)); rag_curve.lock.release()
+
     def test_plain_hours_bypasses_gpt_and_preserves_the_cart(self):
         text = "오늘 몇 시까지 문 열어요?"
         prepared = review.replay(self.items, self.spec["initial"], text)

@@ -59,50 +59,62 @@ def metrics(queries, pool, vectors, dense):
     return statistics.mean(hits), statistics.mean(rr), statistics.mean(precision)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--sizes", default="0,50,100,200,300,all")
-    parser.add_argument("--test-ratio", type=float, default=0.2)
-    parser.add_argument("--seeds", type=int, default=5)
-    parser.add_argument("--out", default="")
-    args = parser.parse_args()
-
-    from fastembed import TextEmbedding
-    rows = review_feedback.read_approved()
+def evaluate(rows, encoder, sizes="every100", test_ratio=0.2, seeds=5):
+    """sizes는 쉼표로 나눈 건수와 all, 또는 every100(0부터 100건 간격과 전체)이다."""
     labeled = [r for r in rows if label(r)]
     if not labeled:
-        raise SystemExit("의도가 기록된 승인 사례가 없습니다.")
-    encoder = TextEmbedding(MODEL, cache_dir=os.getenv("CAIFE_EMBEDDING_CACHE", "/models"), threads=2)
+        raise ValueError("의도가 기록된 승인 사례가 없습니다.")
     embedded = encoder.embed([embedding_text(r["text"]) for r in rows], batch_size=16)
     vectors = {r["id"]: v / np.linalg.norm(v) for r, v in zip(rows, embedded, strict=True)}
 
     results = {}
-    for seed in range(args.seeds):
+    test_size = max(1, round(len(labeled) * test_ratio))
+    for seed in range(seeds):
         rng = random.Random(seed)
-        test = rng.sample(labeled, max(1, round(len(labeled) * args.test_ratio)))
+        test = rng.sample(labeled, test_size)
         test_ids = {r["id"] for r in test}
         train = [r for r in rows if r["id"] not in test_ids]
         rng.shuffle(train)  # 승인 시각이 없어 무작위 순서로 데이터가 쌓이는 과정을 모사한다.
-        for size in args.sizes.split(","):
+        steps = [*range(0, len(train), 100), "all"] if sizes == "every100" else sizes.split(",")
+        for size in steps:
             n = len(train) if size == "all" else min(int(size), len(train))
             for dense in (False, True):
                 key = (n, dense)
-                results.setdefault(key, []).append(metrics(test, train[:n], vectors, dense))
+                if len(results.get(key, [])) <= seed:
+                    results.setdefault(key, []).append(metrics(test, train[:n], vectors, dense))
 
     table = []
     for (n, dense), runs in sorted(results.items()):
         hit, mrr, prec = (statistics.mean(x) for x in zip(*runs))
         table.append({"approved": n, "retrieval": "벡터+문자" if dense else "문자만",
                       "hit_at_3": round(hit, 3), "mrr": round(mrr, 3), "precision_at_3": round(prec, 3)})
-    meta = {"approved_total": len(rows), "labeled": len(labeled), "test_per_seed": len(test),
-            "seeds": args.seeds, "model": MODEL}
-    print(f"승인 사례 {len(rows)}건 · 평가 질문 {len(test)}건 × 시드 {args.seeds}회 평균")
+    meta = {"approved_total": len(rows), "labeled": len(labeled), "test_per_seed": test_size,
+            "seeds": seeds, "model": MODEL}
+    return {"meta": meta, "table": table}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sizes", default="every100")
+    parser.add_argument("--test-ratio", type=float, default=0.2)
+    parser.add_argument("--seeds", type=int, default=5)
+    parser.add_argument("--out", default="")
+    args = parser.parse_args()
+
+    from fastembed import TextEmbedding
+    encoder = TextEmbedding(MODEL, cache_dir=os.getenv("CAIFE_EMBEDDING_CACHE", "/models"), threads=2)
+    try:
+        report = evaluate(review_feedback.read_approved(), encoder, args.sizes, args.test_ratio, args.seeds)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    meta, table = report["meta"], report["table"]
+    print(f"승인 사례 {meta['approved_total']}건 · 평가 질문 {meta['test_per_seed']}건 × 시드 {args.seeds}회 평균")
     print("| 승인 사례 수 | 검색 | Hit@3 | MRR | Precision@3 |\n|---:|---|---:|---:|---:|")
     for t in table:
         print(f"| {t['approved']} | {t['retrieval']} | {t['hit_at_3']:.1%} | {t['mrr']:.3f} | {t['precision_at_3']:.1%} |")
     if args.out:
         with open(args.out, "w", encoding="utf-8") as stream:
-            json.dump({"meta": meta, "table": table}, stream, ensure_ascii=False, indent=2)
+            json.dump(report, stream, ensure_ascii=False, indent=2)
 
 
 if __name__ == "__main__":

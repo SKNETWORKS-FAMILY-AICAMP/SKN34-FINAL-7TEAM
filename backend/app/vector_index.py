@@ -124,6 +124,24 @@ def health():
     return {"indexed": count, "model": MODEL, "dimensions": DIMENSIONS}
 
 
+class RetrievalEvaluation(BaseModel):
+    sizes: str = Field(default="every100", max_length=200)
+    seeds: int = Field(default=3, ge=1, le=10)
+
+
+@app.post("/evaluate")
+def evaluate(body: RetrievalEvaluation):
+    """승인 사례 수별 검색 품질(Hit@3·MRR)을 GPT 없이 계산한다. 리뷰 페이지의 RAG 곡선이 호출한다."""
+    from .rag_eval import evaluate as retrieval_curve
+    index = app.state.index
+    if index.encoder is None:
+        raise HTTPException(503, "Feedback index is initializing")
+    try:
+        return retrieval_curve(read_approved(), index.encoder, body.sizes, seeds=body.seeds)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+
+
 @app.post("/search")
 def search(query: FeedbackSearch):
     index = app.state.index
