@@ -90,6 +90,33 @@ services:
       - backend
     command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
 
+  qwen-trainer:
+    build:
+      context: ./review_app
+      dockerfile: Trainer.Dockerfile
+    environment:
+      CAIFE_DATABASE_URL: *database-url
+      CAIFE_QWEN_TRAINING_DIR: /training
+      CAIFE_QWEN_MAX_STEPS: "${CAIFE_QWEN_MAX_STEPS:-24}"
+      HF_HOME: /models
+    cpus: 4
+    volumes:
+      - ./backend/app:/app/backend/app:ro
+      - ./frontend/src:/app/frontend/src:ro
+      - ./frontend/package.json:/app/frontend/package.json:ro
+      - ./data/menus/mega:/app/data/menus/mega:ro
+      - ./data/store:/app/data/store:ro
+      - ./data/intents/processed:/app/data/intents/processed:ro
+      - ./data/dialogue/processed:/app/data/dialogue/processed:ro
+      - caife_qwen_training:/training
+      - caife_qwen_base:/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [default, database]
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+
   review:
     build:
       context: ./review_app
@@ -102,6 +129,7 @@ services:
       CAIFE_DATABASE_URL: *database-url
       CAIFE_REVIEW_DB: /app/review_data/reviews.sqlite3
       CAIFE_VECTOR_SEARCH_URL: http://vector-index:8090
+      CAIFE_QWEN_TRAINING_DIR: /app/qwen_training
     ports:
       - "127.0.0.1:${CAIFE_REVIEW_PORT:-8501}:8501"
     volumes:
@@ -114,6 +142,7 @@ services:
       - ./data/intents/processed:/app/data/intents/processed:ro
       - ./data/dialogue/processed:/app/data/dialogue/processed:ro
       - caife_review_data:/app/review_data:ro
+      - caife_qwen_training:/app/qwen_training:ro
     depends_on:
       backend:
         condition: service_healthy
@@ -128,6 +157,8 @@ volumes:
   caife_postgres_data:
   caife_qdrant_data:
   caife_embedding_models:
+  caife_qwen_training:
+  caife_qwen_base:
   caife_review_data:
     external: true
     name: caife-review_caife_review_data

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 from contextlib import closing
 from pathlib import Path
 from typing import Literal
@@ -109,6 +111,19 @@ def download_approved():
         data, media_type="application/x-ndjson",
         headers={"Content-Disposition": 'attachment; filename="caife_approved_train.jsonl"'},
     )
+
+
+@app.get("/api/review/qwen-training")
+def qwen_training_status():
+    folder = os.environ.get("CAIFE_QWEN_TRAINING_DIR")
+    if not folder:
+        return {"state": "disabled"}
+    try:
+        return json.loads((Path(folder) / "status.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"state": "starting"}
+    except (OSError, ValueError):
+        return {"state": "unavailable"}
 
 
 @app.get("/api/review/usage")
