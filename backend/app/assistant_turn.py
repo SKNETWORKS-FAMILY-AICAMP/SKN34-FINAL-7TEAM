@@ -1,4 +1,6 @@
 import os
+import re
+from datetime import time
 from typing import Annotated, Literal
 
 from fastapi import APIRouter
@@ -11,6 +13,16 @@ from .openai_order import OrderPlan, OrderProviderError, decide_order
 router = APIRouter(prefix="/api/assistant")
 
 TurnText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+HOURS_ONLY = re.compile(
+    r"(?:잠시만요)?(?:(?:오늘|여기|이카페|이매장)(?:은|는)?){0,2}"
+    r"(?:영업시간(?:이|은)?(?:알려주세요|어떻게되나요|어떻게돼요|궁금해요)?"
+    r"|(?:문(?:을|은)?|영업(?:을|은)?)?몇시(?:까지|부터|에)"
+    r"(?:문(?:을|은)?|영업(?:을|은)?)?(?:열어요|여나요|닫아요|닫나요|해요|하나요|하시나요|하세요|예요))"
+)
+BROAD_MENU_REQUEST = re.compile(
+    r"추천|종류|비교|다른|말고|대신|아니면|그리고|그리구|또는|추가로|메뉴판|뭐가?있|어떤메뉴|(?:잔|개)(?:이?랑|하고|와|과)"
+)
+ORDER_QUANTITY = re.compile(r"(?:[0-9]+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)(?:잔|개)")
 
 
 class HistoryEntry(BaseModel):
@@ -114,6 +126,47 @@ def catalog_context(catalog, categories):
     }
 
 
+def relevant_catalog(catalog, repository, transcript, state):
+    message = compact(transcript)
+    if state.get("rule_draft") or BROAD_MENU_REQUEST.search(message) or len(ORDER_QUANTITY.findall(message)) > 1:
+        return catalog
+    matched = repository.menu_ids(message)
+    names = {item["name"] for item in catalog if item["id"] in matched}
+    if len(names) != 1:
+        return catalog
+
+    context = [line.get("menu_id") for line in state["cart"]]
+    context.append((state.get("options") or {}).get("menu_id"))
+    pending_items = (state.get("pending") or {}).get("items")
+    if isinstance(pending_items, list):
+        for entry in pending_items:
+            if isinstance(entry, dict) and isinstance(entry.get("menu_ids"), list):
+                context.extend(entry["menu_ids"])
+    contextual_ids = {menu_id for menu_id in context if isinstance(menu_id, str)}
+    return [item for item in catalog if item["name"] in names or item["id"] in contextual_ids]
+
+
+def store_hours_reply(message, facts):
+    if not HOURS_ONLY.fullmatch(message):
+        return None
+    try:
+        opened = time.fromisoformat(facts["hours.open"]["value"])
+        closed = time.fromisoformat(facts["hours.close"]["value"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    def spoken(value):
+        period = "오후" if value.hour >= 12 else "오전"
+        minutes = f" {value.minute}분" if value.minute else ""
+        return f"{period} {value.hour % 12 or 12}시{minutes}"
+
+    if "몇시까지" in message or "닫" in message:
+        return f"{spoken(closed)}까지 영업해요."
+    if "몇시부터" in message or "열" in message or "여나요" in message:
+        return f"{spoken(opened)}에 문을 열어요."
+    return f"{spoken(opened)}부터 {spoken(closed)}까지 영업해요."
+
+
 def public_context(repository, evidence, catalog, transcript_history, state):
     menu_index = {item["id"]: item for item in catalog}
     candidates = list(dict.fromkeys([
@@ -174,8 +227,12 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
     state = turn.state.model_dump()
     history = [entry.model_dump() for entry in turn.history]
     repository = OrderEvidence.from_storage()
-    evidence = repository.select(turn.transcript, history, state)
     result = {"version": turn.version, "mode": "decision"}
+    trial = trial_feedback()
+    if not trial and (reply := store_hours_reply(compact(turn.transcript), repository.store)):
+        return {**result, "source": "local_information", "planned_actions": [],
+                "actions": [{"type": "inform", "text": reply}], "customer_reply": reply}
+    evidence = repository.select(turn.transcript, history, state)
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if key:
         from .menus import get_menus  # Use the same authoritative catalog as the kiosk.
@@ -185,9 +242,10 @@ def assistant_turn(turn: OrderAssistantTurn) -> dict:
         categories = {"전체"} | {category for item in catalog for category in item.get("categories", [])}
         try:
             examples = select_examples(turn.transcript, state, history)
-            trial = trial_feedback()
+            candidates = relevant_catalog(catalog, repository, turn.transcript, state)
             plan = OrderPlan.model_validate(decide_order(key, {
-                **catalog_context(catalog, categories),
+                **catalog_context(candidates, categories),
+                **({"menu_selection_is_limited": True} if candidates is not catalog else {}),
                 **({"approved_examples": examples} if examples else {}),
                 **({"trial_feedback": trial} if trial else {}),
                 "transcript": turn.transcript, "history": history, "state": state,

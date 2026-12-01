@@ -36,7 +36,7 @@ def evaluate(rid, key, items, examples):
                     prepared = review.replay(items,spec["initial"],utterance,context=extra)
                     with review.observe_usage(lambda doc:review.meter(rid,"action_generator",doc)):
                         plan = review.assistant_turn(review.OrderAssistantTurn.model_validate(prepared["turn"]))
-                    if plan.get("source")!="openai":
+                    if plan.get("source") not in {"openai", "local_information"}:
                         raise ValueError("행동 에이전트 응답 오류")
                     result = review.replay(items,spec["initial"],utterance,plan,context=extra)
                 finally:

@@ -60,6 +60,47 @@ class FeedbackTest(unittest.TestCase):
             comparisons.compare(comparisons.Request(id=report_id,case="quantity"))
             self.assertEqual(len(requests),count)
 
+    def test_plain_hours_bypasses_gpt_and_preserves_the_cart(self):
+        text = "오늘 몇 시까지 문 열어요?"
+        prepared = review.replay(self.items, self.spec["initial"], text)
+        turn = review.OrderAssistantTurn.model_validate(prepared["turn"])
+        with patch.object(planner, "decide_order") as decide, patch.object(planner, "select_examples") as search:
+            result = planner.assistant_turn(turn)
+        decide.assert_not_called()
+        search.assert_not_called()
+        self.assertEqual(result["source"], "local_information")
+        self.assertIn("오후 9시까지", result["customer_reply"])
+        after = review.replay(self.items, self.spec["initial"], text, result)
+        self.assertEqual(after["after"], prepared["before"])
+
+    def test_scoped_menu_includes_temperature_variants_and_cart(self):
+        text = "뜨겁게 해 주시고요, 아이스 카페라떼 한 잔이요."
+        prepared = review.replay(self.items, self.spec["initial"], text)
+        turn = review.OrderAssistantTurn.model_validate(prepared["turn"])
+        with patch.object(planner, "decide_order", return_value={"actions": [], "customer_reply": "확인해 드릴게요."}) as decide:
+            planner.assistant_turn(turn)
+        payload = decide.call_args.args[1]
+        self.assertTrue(payload["menu_selection_is_limited"])
+        self.assertEqual({row[2] for row in payload["menus"] if row[1] == "카페라떼"}, {"HOT", "ICE"})
+        self.assertIn(self.spec["initial"][0]["id"], {row[0] for row in payload["menus"]})
+        self.assertLess(len(payload["menus"]), len(self.items))
+
+    def test_combined_and_open_menu_requests_still_use_gpt_with_full_catalog(self):
+        plan = {"actions": [], "customer_reply": "확인해 드릴게요."}
+        for text in (
+            "오늘 몇 시까지 문 열어요? 그리고 아이스 카페라떼 한 잔 주세요.",
+            "아메리카노 말고 다른 커피 추천해 주세요.",
+            "아이스 카페라떼 한 잔이랑 피치티 한 잔 담아 주세요.",
+            "이거 말고 포장할 다른 메뉴 보여 주세요.",
+            "몇 시에?",
+        ):
+            with self.subTest(text=text), patch.object(planner, "decide_order", return_value=plan) as decide:
+                prepared = review.replay(self.items, self.spec["initial"], text)
+                turn = review.OrderAssistantTurn.model_validate(prepared["turn"])
+                result = planner.assistant_turn(turn)
+                self.assertEqual(result["source"], "openai")
+                self.assertEqual(len(decide.call_args.args[1]["menus"]), len(self.items))
+
     def test_holdout_is_never_approved(self):
         from fastapi import HTTPException
         with closing(review.db()) as con,con:

@@ -364,7 +364,7 @@ def execute_case(body, spec_override=None, bulk=False, correction=None, auto_fee
                 detail["actions"] = decision.get("actions", [])
                 if "planned_actions" in decision:
                     detail["planned_actions"] = decision["planned_actions"]
-                if detail["source"] != "openai":
+                if detail["source"] not in {"openai", "local_information"}:
                     raise ValueError("GPT 행동 응답을 받지 못했습니다. 리뷰 서비스의 API 설정과 연결 상태를 확인해 주세요.")
                 actual = replay(items, spec["initial"], text, decision)
         detail.update(actual)
