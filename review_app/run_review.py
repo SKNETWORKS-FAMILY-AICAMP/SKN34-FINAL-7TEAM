@@ -652,6 +652,28 @@ def approve(rid: UUID, body: Approval):
         return result
 
 
+class Acceptance(BaseModel):
+    feedback: str = Field(default="", max_length=600)
+
+
+@router.post("/{rid}/accept")
+def accept(rid: UUID, body: Acceptance):
+    """에이전트가 애매하다고 보낸 응대가 실제로 옳을 때, 재실행 없이 그 응대를 감독 정답으로 승인한다."""
+    with closing(db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute("SELECT kind,detail FROM kiosk_runs WHERE id=?", (str(rid),)).fetchone()
+        if not row:
+            raise HTTPException(404, "사례를 찾지 못했습니다.")
+        detail = json.loads(row["detail"])
+        if not all(key in detail for key in ("actions", "after", "message", "initial", "before")):
+            raise HTTPException(422, "실제 응대 결과가 없는 사례입니다. 수정안을 적어 재평가해 주세요.")
+        correction = {"actions": detail["actions"], "reply": detail["message"],
+                      "expected": detail["after"], "intent": detail.get("intent")}
+        result = save_approval(con, rid, Approval(kind=row["kind"], feedback=body.feedback), correction=correction)
+        record_decision(con, rid, "사용자 승인", body.feedback or "실제 응대를 그대로 승인")
+        return result
+
+
 def save_approval(con, rid, body, automatic=False, bulk=False, correction=None):
     from run_training import normalize, retrain
     if body.kind not in CASES and body.kind != OPEN_KIND:

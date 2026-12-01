@@ -106,6 +106,20 @@ class FeedbackTest(unittest.TestCase):
             self.assertFalse(any(r["id"].startswith("curve:") for r in comparisons.comparisons()["reports"]))
             self.assertTrue(rag_curve.lock.acquire(blocking=False)); rag_curve.lock.release()
 
+    def test_supervisor_can_accept_an_ambiguous_but_correct_response_as_is(self):
+        line=self.prepared["turn"]["state"]["cart"][0]["line_id"]
+        plan={"actions":[{"type":"set_cart_quantity","line_id":line,"quantity":1}],"customer_reply":None,"source":"openai"}
+        result=review.replay(self.items,self.spec["initial"],self.text,plan)
+        detail={**self.spec,"before":self.prepared["before"],"actions":plan["actions"],"after":result["after"],"message":result["message"]}
+        with closing(review.db()) as con,con:
+            con.execute("UPDATE kiosk_runs SET status='검토',detail=? WHERE id=?",(review.encode(detail),str(self.rid)))
+        review.accept(self.rid,review.Acceptance())
+        example=read_approved()[0]
+        self.assertEqual((example["authority"],example["expected"]),("human",result["after"]))
+        self.assertEqual(example["actions"],plan["actions"])
+        history=review.dashboard("평가 기록")["runs"]
+        self.assertIn(str(self.rid),[r["id"] for r in history])
+
     def test_plain_hours_bypasses_gpt_and_preserves_the_cart(self):
         text = "오늘 몇 시까지 문 열어요?"
         prepared = review.replay(self.items, self.spec["initial"], text)

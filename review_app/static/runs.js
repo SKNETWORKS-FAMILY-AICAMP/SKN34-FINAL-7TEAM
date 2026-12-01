@@ -139,15 +139,24 @@ function showDetail() {
     comment.placeholder=!canTrain?'예: 질문 생성 중 멈췄습니다. 다시 실행해 주세요.':'예: 두 잔을 더 담지 말고, 이미 담긴 커피를 두 잔으로 바꿔 주세요.';
     comment.value=drafts.get(r.id)?.text??(r.human_retry?.feedback??(approved?.authority==='human'?approved.guidance
       : d.suggested_feedback??(d.trial_kind==='auto'?d.feedback:'')));
+    const initialComment=comment.value;
     const base=drafts.has(r.id)?drafts.get(r.id).revision:r.revision;
     comment.oninput=()=>drafts.set(r.id,{text:comment.value,revision:base});
     label.append(comment);
     const approve=node('button','저장하고 재평가'); approve.className='button primary';
     const note=node('button','평가만 기록'); note.className='button review-note';
     form.append(label);
+    const accept=node('button','실제 응대 그대로 승인'); accept.className='button'; accept.formNoValidate=true;
+    if(canTrain&&needsReview(r)&&d.after&&Array.isArray(d.actions)&&r.status!=='오류')form.append(accept);
     if(canTrain)form.append(approve);
     if(needsReview(r))form.append(note);
     form.onsubmit=e=>{e.preventDefault();task(async()=>{
+      if(e.submitter===accept){
+        const typed=comment.value.trim()===initialComment.trim()?'':comment.value.trim();
+        await api('/api/runs/'+r.id+'/accept',{feedback:typed});
+        drafts.delete(r.id);switchView('평가 기록',false);selected=r.id;
+        return '실제 응대를 정답으로 승인했습니다. 다음 유사 주문에서 참고합니다.';
+      }
       const recordOnly=e.submitter===note||!canTrain;
       const path=recordOnly?'/review-note':'/final';
       if(!recordOnly)el('notice').textContent='같은 발화에서 수정안을 검증하고 있습니다…';
