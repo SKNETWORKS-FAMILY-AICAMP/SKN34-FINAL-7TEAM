@@ -203,6 +203,31 @@ class OrderRunTest(unittest.TestCase):
         self.assertTrue(history[original]["rerun_passed"])
         self.assertFalse(history[original]["human_reviewed"])
 
+    def test_reviewed_retry_updates_whole_family_without_moving_unapproved_trial(self):
+        original, failed, trial, unrelated = [str(uuid4()) for _ in range(4)]
+        with closing(review.db()) as con, con:
+            con.executemany(
+                "INSERT INTO kiosk_runs(id,kind,text,status,detail,parent) VALUES (?,'customer','손님 발화',?,?,?)",
+                [
+                    (original, "실패", "{}", None),
+                    (failed, "검토", "{}", original),
+                    (trial, "통과", '{"trial_kind":"auto"}', original),
+                    (unrelated, "실패", "{}", None),
+                ],
+            )
+        pending = review.dashboard("평가 대기", result="실패")
+        self.assertEqual({row["id"] for row in pending["runs"]}, {original, unrelated})
+        self.assertEqual(pending["waiting"], 3)
+
+        with closing(review.db()) as con, con:
+            review.record_decision(con, failed, "평가 완료", "응대 확인")
+        history = review.dashboard("평가 기록")
+        self.assertEqual({row["id"] for row in history["runs"]}, {original, failed, trial})
+        self.assertEqual(history["history_count"], 3)
+        self.assertEqual(history["waiting"], 1)
+        reviewed = review.dashboard("평가 기록", result="내 평가")
+        self.assertEqual([row["id"] for row in reviewed["runs"]], [failed])
+
     def test_automatic_routing_and_training(self):
         with patch.object(review,"assistant_turn",return_value={"source":"openai","actions":[
                 {"type":"set_cart_quantity","line_id":"unused","quantity":1}]}):

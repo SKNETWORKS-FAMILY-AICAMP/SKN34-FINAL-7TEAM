@@ -11,7 +11,13 @@ RERUN_PASSED = """(r.status IN ('실패','검토','오류') AND EXISTS (
         SELECT child.id,child.status FROM kiosk_runs child JOIN retries ON child.parent=retries.id
     )
     SELECT 1 FROM retries WHERE status='통과'))"""
-CASE_COMPLETED = """(r.status IN ('실패','검토','오류') AND EXISTS (
+COMPLETED_ATTEMPT = """((attempts.status='통과' AND (
+        json_extract(attempts.detail, '$.trial_kind') IS NULL
+        OR decision.disposition IN ('자동 승인','기존 승인 유지','사용자 승인')))
+       OR decision.disposition IN ('사용자 승인','학습 제외','평가 완료')
+       OR (decision.disposition IS NULL AND approval.run_id IS NOT NULL)
+       OR json_extract(approval.example, '$.authority')='human')"""
+CASE_COMPLETED = f"""(r.status IN ('실패','검토','오류') AND EXISTS (
     WITH RECURSIVE ancestors(id,parent) AS (
         SELECT r.id,r.parent
         UNION ALL
@@ -25,19 +31,36 @@ CASE_COMPLETED = """(r.status IN ('실패','검토','오류') AND EXISTS (
     SELECT 1 FROM attempts
     LEFT JOIN triage_log decision ON decision.run_id=attempts.id
     LEFT JOIN run_approvals approval ON approval.run_id=attempts.id
-    WHERE (attempts.status='통과' AND (
-        json_extract(attempts.detail, '$.trial_kind') IS NULL
-        OR decision.disposition IN ('자동 승인','기존 승인 유지','사용자 승인')))
-       OR decision.disposition IN ('사용자 승인','학습 제외','평가 완료')
-       OR (decision.disposition IS NULL AND approval.run_id IS NOT NULL)
-       OR json_extract(approval.example, '$.authority')='human'
+    WHERE {COMPLETED_ATTEMPT}
 ))"""
-PENDING = f"""(r.status IN ('실패','검토','오류') AND NOT {HUMAN} AND NOT {CASE_COMPLETED}
+PENDING_ATTEMPT = f"""(r.status IN ('실패','검토','오류') AND NOT {HUMAN}
     AND json_extract(r.detail, '$.trial_kind') IS NULL
     AND NOT EXISTS (SELECT 1 FROM kiosk_runs revised
         WHERE revised.parent=r.id AND revised.status<>'진행 중'
         AND CAST(json_extract(revised.detail, '$.reused_action') AS TEXT) IN ('1','true')))"""
-HISTORY = f"(r.status='통과' OR {HUMAN} OR {CASE_COMPLETED})"
+PENDING = f"({PENDING_ATTEMPT} AND NOT {CASE_COMPLETED})"
+
+# Work out which run families are complete once for the dashboard, not once per row.
+DASHBOARD_MEMBERSHIP = f"""WITH RECURSIVE families(id, root_id) AS (
+    SELECT id,id FROM kiosk_runs WHERE parent IS NULL
+    UNION ALL
+    SELECT child.id,families.root_id FROM kiosk_runs child JOIN families ON child.parent=families.id
+), completed_roots AS (
+    SELECT DISTINCT families.root_id
+    FROM families JOIN kiosk_runs attempts ON attempts.id=families.id
+    LEFT JOIN triage_log decision ON decision.run_id=attempts.id
+    LEFT JOIN run_approvals approval ON approval.run_id=attempts.id
+    WHERE {COMPLETED_ATTEMPT}
+), membership AS (
+    SELECT r.id,r.status,r.rowid AS run_order,{HUMAN} AS human_reviewed,
+           (r.status IN ('실패','검토','오류') AND completed_roots.root_id IS NOT NULL) AS case_completed,
+           ({PENDING_ATTEMPT} AND completed_roots.root_id IS NULL) AS pending
+    {JOIN}
+    LEFT JOIN families ON families.id=r.id
+    LEFT JOIN completed_roots ON completed_roots.root_id=families.root_id
+), queue AS (
+    SELECT *, (status='통과' OR human_reviewed OR case_completed) AS history FROM membership
+) """
 EVENT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS supervisor_reviews(
     id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, decision TEXT NOT NULL,

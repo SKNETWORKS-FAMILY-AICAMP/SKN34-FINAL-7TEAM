@@ -21,6 +21,7 @@ aside .panel + .panel,main>.panel {margin-top:16px}
 
 .workspace { margin-top: 18px; grid-template-columns: minmax(220px,.65fr) minmax(0,1.6fr); }
 #queue { max-height: 70vh; margin: 12px 0; }
+#queue-status, #list-retry { margin-bottom: 12px; }
 .settings summary { cursor: pointer; font-weight: 700; }
 .settings-body { margin-top: 18px; display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap: 24px; }
 #auto-form { grid-template-columns: 1fr 1fr; margin-top: 14px; }

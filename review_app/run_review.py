@@ -14,7 +14,10 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from store import DB_ERRORS, ROOT, connect
-from review_records import CASE_COMPLETED, EVENT_SCHEMA, HISTORY, HUMAN, JOIN, PENDING, RERUN_PASSED, attention, record_decision, review_events, stage_times
+from review_records import (
+    DASHBOARD_MEMBERSHIP, EVENT_SCHEMA, JOIN, PENDING, RERUN_PASSED,
+    attention, record_decision, review_events, stage_times,
+)
 from final_answer import CORRECTION_PROTOCOL, FinalAnswer, correction_fields, interpret, resolve_plan, revision
 from run_cases import CASES, case_spec
 from question_scenarios import OPEN_KIND, make_questions
@@ -184,29 +187,41 @@ def saved(row):
 def dashboard(view: str = "", page: int = 1, result: str = ""):
     with closing(db()) as con:
         con.execute("BEGIN")
+        if getattr(con, "postgres", False):
+            # For this short query, compiling the plan costs more than running it.
+            con.execute("SET LOCAL jit = off")
         clauses, args = [], []
         if view in ("평가 대기", "내 검토 대기"):
-            clauses.append(PENDING)
+            clauses.append("q.pending")
         elif view == "평가 기록":
-            clauses.append(HISTORY)
+            clauses.append("q.history")
         elif view and view != "전체":
-            clauses.append("r.status=?")
+            clauses.append("q.status=?")
             args.append(view)
         if result == "내 평가":
-            clauses.append(HUMAN)
+            clauses.append("q.human_reviewed")
         elif result == "자동 통과":
-            clauses.append(f"r.status='통과' AND NOT {HUMAN}")
+            clauses.append("q.status='통과' AND NOT q.human_reviewed")
         elif result:
-            clauses.append("r.status=?")
+            clauses.append("q.status=?")
             args.append(result)
-        where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        matched = con.execute("SELECT COUNT(*) " + JOIN + where, args).fetchone()[0]
+        predicate = " AND ".join(clauses) if clauses else "TRUE"
+        matched, waiting, history_count = con.execute(
+            DASHBOARD_MEMBERSHIP + f"""SELECT COUNT(*) FILTER (WHERE {predicate}),
+            COUNT(*) FILTER (WHERE q.pending), COUNT(*) FILTER (WHERE q.history) FROM queue q""", args
+        ).fetchone()
         last_page = max(1, (matched+49)//50)
         page = min(last_page,max(page,1))
         limit = " LIMIT 50 OFFSET ?" if view else ""
-        runs = [saved(r) for r in con.execute(f"""SELECT r.*,unixepoch(r.created) AS started_epoch,{HUMAN} AS human_reviewed,{RERUN_PASSED} AS rerun_passed,{CASE_COMPLETED} AS case_completed,a.feedback,a.example AS approved_example,
-                a.kind AS approved_kind,a.model_id,t.disposition,t.note AS triage_note """+JOIN+where+
-                " ORDER BY r.rowid DESC"+limit,args+([50*(page-1)] if view else []))]
+        runs = [saved(r) for r in con.execute(
+            DASHBOARD_MEMBERSHIP + f""", visible AS (
+                SELECT q.* FROM queue q WHERE {predicate} ORDER BY q.run_order DESC {limit}
+            ) SELECT r.*,unixepoch(r.created) AS started_epoch,q.human_reviewed,
+                     {RERUN_PASSED} AS rerun_passed,q.case_completed,a.feedback,a.example AS approved_example,
+                     a.kind AS approved_kind,a.model_id,t.disposition,t.note AS triage_note
+                {JOIN} JOIN visible q ON q.id=r.id ORDER BY q.run_order DESC""",
+            args+([50*(page-1)] if view else []),
+        )]
         review_events(con, runs)
         by_id = {run["id"]: run for run in runs}
         if by_id:
@@ -241,7 +256,6 @@ def dashboard(view: str = "", page: int = 1, result: str = ""):
             run["attention"] = attention(run)
         usage_total = dict(con.execute("SELECT "+aggregates+usage_source).fetchone())
         counts = dict(con.execute("SELECT status,COUNT(*) FROM kiosk_runs GROUP BY status"))
-        waiting, history_count = con.execute(f"SELECT COUNT(*) FILTER (WHERE {PENDING}), COUNT(*) FILTER (WHERE {HISTORY}) "+JOIN).fetchone()
         model = con.execute("SELECT id,report FROM run_models ORDER BY id DESC LIMIT 1").fetchone()
     return {"cases": {k: {"title":v[0], "example":v[1]} for k,v in CASES.items()}, "runs":runs,
             "counts":counts,"waiting":waiting,"history_count":history_count,"page":page,"last_page":last_page,"usage_total":usage_total,

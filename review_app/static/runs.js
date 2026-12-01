@@ -5,9 +5,10 @@ const drafts = new Map();
 let data, selected, activeJob, page = 1, busy = false, view = '평가 대기', filter = '';
 let displayedView = view, displayedFilter = filter, listRequestId = 0, comparisonRequestId = 0;
 async function api(url, body) {
-  const res = await fetch(url, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
-  const value = await res.json();
-  if (!res.ok) throw Error(typeof value.detail === 'string' ? value.detail : '요청을 처리하지 못했습니다.');
+  const res = await fetch(url, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {})
+    .catch(()=>{throw Error('리뷰 서버에 연결하지 못했습니다.');});
+  const value = await res.json().catch(()=>null);
+  if (!res.ok || value===null) throw Error(typeof value?.detail === 'string' ? value.detail : '요청을 처리하지 못했습니다.');
   return value;
 }
 function options(select, value) {
@@ -244,8 +245,16 @@ async function refreshList(){
     displayedView=view;
     displayedFilter=filter;
     el('filter').value=filter;
+    const first=!data;
     data=runs;
     draw();
+    if(first){
+      options(el('scenario'));
+      el('scenario').onchange();
+      el('case-start').disabled=false;
+      el('queue-status').hidden=true;
+      el('list-retry').hidden=true;
+    }
   }catch(error){
     if(request!==listRequestId)return;
     view=displayedView;
@@ -262,7 +271,12 @@ async function refreshList(){
 }
 async function refresh(){
   refreshQwenTraining().catch(()=>{});
-  await Promise.all([refreshList(),refreshComparisons()]);
+  await Promise.all([refreshList(),loadComparisons()]);
+}
+function loadComparisons(){
+  return refreshComparisons().catch(()=>{
+    el('comparison-results').textContent='전후 비교 기록을 불러오지 못했습니다.';
+  });
 }
 async function refreshComparisons(){
   const request=++comparisonRequestId;
@@ -273,6 +287,7 @@ async function refreshComparisons(){
     for(const [key,label] of Object.entries(comparisons.cases))select.add(new Option(label,key));
     select.add(new Option('전체 7개 상황','all'));
   }
+  el('comparison-start').disabled=false;
   const target=el('comparison-results');target.replaceChildren();
   for(const report of comparisons.reports){
     const section=node('details','');section.open=target.childElementCount===0;
@@ -327,9 +342,20 @@ el('generate').onchange=()=>{el('utterance').disabled=el('scenario').disabled=el
 function updateList(){
   const workspace=el('workspace');
   el('notice').textContent='';
+  if(!data){
+    el('queue-status').textContent='평가 목록을 불러오는 중입니다.';
+    el('list-retry').hidden=true;
+  }
   workspace.inert=view!==displayedView;
   workspace.setAttribute('aria-busy','true');
-  refreshList().catch(e=>el('notice').textContent=e.message);
+  refreshList().catch(e=>{
+    if(data){
+      el('notice').textContent=e.message;
+    }else{
+      el('queue-status').textContent='평가 목록을 불러오지 못했습니다.';
+      el('list-retry').hidden=false;
+    }
+  });
 }
 function switchView(next, reload=true){
   if(view===next && reload)return;
@@ -338,6 +364,7 @@ function switchView(next, reload=true){
 }
 el('inbox-tab').onclick=()=>switchView('평가 대기');
 el('history-tab').onclick=()=>switchView('평가 기록');
+el('list-retry').onclick=updateList;
 el('filter').onchange=()=>{filter=el('filter').value;page=1;updateList();};
 el('prev-page').onclick=()=>{page--;updateList();};
 el('next-page').onclick=()=>{page++;updateList();};
@@ -357,5 +384,7 @@ setInterval(()=>refreshQwenTraining().catch(()=>{}),5000);
 setInterval(async()=>{try{const previous=activeJob;await jobStatus();
   if((activeJob?.evaluated!==previous?.evaluated||activeJob?.state!==previous?.state)&&!busy&&!el('detail').contains(document.activeElement))await refresh();
 }catch(e){el('notice').textContent=e.message;}},5000);
-await jobStatus().catch(e=>el('notice').textContent=e.message);
-try{await refresh();options(el('scenario'));el('scenario').onchange();}catch(e){el('notice').textContent=e.message;}
+updateList();
+loadComparisons();
+refreshQwenTraining().catch(()=>{});
+jobStatus().catch(()=>el('auto-state').textContent='자동 실행 상태를 불러오지 못했습니다.');
