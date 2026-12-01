@@ -225,7 +225,7 @@ async function refreshList(){
       el('inbox-tab').setAttribute('aria-pressed',String(view==='평가 대기'));
       el('history-tab').setAttribute('aria-pressed',String(view==='평가 기록'));
       el('list-heading').textContent=view;
-      const filters=view==='평가 대기'?['실패','검토','오류']:['자동 통과','내 평가'];
+      const filters=view==='평가 대기'?['실패','검토','오류']:['자동 통과','직원 안내 통과','내 평가'];
       el('filter').replaceChildren(new Option('전체',''),...filters.map(value=>new Option(value,value)));
     }
     displayedView=view;

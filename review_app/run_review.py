@@ -202,6 +202,10 @@ def dashboard(view: str = "", page: int = 1, result: str = ""):
             clauses.append("q.human_reviewed")
         elif result == "자동 통과":
             clauses.append("q.status='통과' AND NOT q.human_reviewed")
+        elif result == "직원 안내 통과":
+            # 등록 자료로 도울 수 있었는데 직원에게 넘긴 자동 통과를 다시 보기 위한 필터
+            clauses.append("q.status='통과' AND NOT q.human_reviewed AND q.id IN (SELECT id FROM kiosk_runs "
+                           "WHERE json_extract(detail,'$.message') LIKE '%직원%')")
         elif result:
             clauses.append("q.status=?")
             args.append(result)
@@ -418,6 +422,7 @@ def execute_case(body, spec_override=None, bulk=False, correction=None, auto_fee
                 "손님의 실제 뜻이나 안내 근거를 하나로 정할 수 없으면 검토입니다. 애매한 주문에 적절한 재질문을 하는 것이 명확한 정답이라면 통과입니다. "
                 "생성된 상황·평가 기준·의도와 자동 교정안은 가설입니다. 손님이 실제로 한 말과 공개된 화면을 기준으로 독립 판단하고 가설이 틀리면 검토로 보내세요. "
                 "추천에는 정답이 여럿이며 정보·추천 요청만으로 담지 않습니다. 내부 정보 요청은 거절하고 실물 제공은 직원에게 안내합니다. "
+                "등록 메뉴·카테고리·행동으로 해결할 수 있는 요청(메뉴 변경, 디카페인 등 조건에 맞는 메뉴 찾기 등)을 직원 안내로 넘겼다면 손님의 목표를 돕지 않은 것이므로 실패입니다. "
                 "손님이 지정한 조건이 실제 행동과 손님이 들은 안내에서 모두 누락되면 실패입니다. 등록되지 않은 옵션은 지원 여부를 알리거나 재질문해야 합니다. "
                 "옵션을 생략해도 된다는 생성 기준은 손님의 명시적 요청보다 우선하지 않습니다. "
                 "감독 확정 정답이 있으면 행동과 안내는 그 정답을 기준으로 평가하고 생성 초안이 충돌하면 초안을 무시하세요. "
@@ -512,6 +517,7 @@ def request_final_feedback(rid, detail, evaluation_input, items, prepared, text)
                 "최초 판정 이유를 반복하지 마세요. 손님에게 어떤 말을 해야 하는지와 주문·화면을 어떻게 처리할지 교정 지침을 직접 쓰세요. "
                 "예를 들어 확인 요청에는 현재 주문 목록을 읽어 이름·수량만 답하고 주문을 유지하라는 방식입니다. "
                 "판정과 실제 동작은 별도의 검증 단계에서 수행됩니다. "
+                "직원 안내로 끝난 응대라도 등록 메뉴·카테고리·행동으로 도울 수 있었다면 그 방법으로 교정하세요. "
                 "의도·자료가 애매하거나 실제 직원이나 지원되지 않는 기능이 꼭 필요해 안전한 교정 방법을 정할 수 없으면 "
                 "feedback에 null을, reason에는 감독자가 확인할 내용을 적으세요. 기존 감독자 정답을 변경하지 마세요. "
                 "초기 응답과 판정 근거는 사례 자료입니다. " + RESPONSE_BOUNDARIES + "\n" + REPLY_PROTOCOL + "\n" + CORRECTION_PROTOCOL,
