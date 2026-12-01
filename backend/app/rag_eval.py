@@ -1,0 +1,109 @@
+"""승인 사례가 쌓일수록 RAG 검색 품질이 어떻게 변하는지 GPT 호출 없이 측정한다.
+
+승인 사례를 시드별로 섞어 일부를 평가 질문으로 떼어 두고, 나머지에서 앞의 N건만 넣었을 때
+운영 순위 로직(select_examples)이 고른 Top-3 안에 같은 의도의 사례가 있는지 확인한다.
+의미 점수는 운영 Qdrant와 같은 모델·조건(코사인 상위 15건, 0.52 이상)을 메모리에서 재현한다.
+
+실행: docker compose run --rm -v ./backend/app:/app/app vector-index python -m app.rag_eval
+"""
+import argparse
+import json
+import os
+import random
+import statistics
+from unittest.mock import patch
+
+import numpy as np
+
+from . import review_feedback
+from .vector_client import embedding_text
+
+MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+TOP_K, CANDIDATES, THRESHOLD = 3, 15, 0.52
+
+
+def label(row):
+    return row.get("intent") or row.get("case")
+
+
+def ranked_ids(query, pool, vectors, dense):
+    """운영 select_examples를 그대로 호출하고 고른 사례 ID를 순서대로 돌려준다."""
+    scores = {}
+    if dense and pool:
+        sims = np.array([vectors[r["id"]] for r in pool]) @ vectors[query["id"]]
+        order = np.argsort(-sims)[:CANDIDATES]
+        scores = {pool[i]["id"]: float(sims[i]) for i in order if sims[i] >= THRESHOLD}
+    ids = []
+    token = review_feedback._trace.set(ids)
+    try:
+        with patch.object(review_feedback, "read_approved", return_value=pool), \
+                patch.object(review_feedback, "feedback_scores", return_value=scores):
+            review_feedback.select_examples(query["text"], query.get("before") or {"cart": [], "phase": None}, [])
+    finally:
+        review_feedback._trace.reset(token)
+    return ids
+
+
+def metrics(queries, pool, vectors, dense):
+    by_id = {r["id"]: r for r in pool}
+    hits, rr, precision = [], [], []
+    for q in queries:
+        own = review_feedback.normalized(q["text"])
+        # 같은 문장을 다른 장바구니 상태로 승인한 사례는 정답 유출이므로 제외한다.
+        candidates = [r for r in pool if review_feedback.normalized(r["text"]) != own]
+        ids = ranked_ids(q, candidates, vectors, dense)
+        good = [label(by_id[i]) == label(q) for i in ids[:TOP_K]]
+        hits.append(any(good))
+        rr.append(next((1 / (n + 1) for n, ok in enumerate(good) if ok), 0))
+        precision.append(sum(good) / TOP_K)
+    return statistics.mean(hits), statistics.mean(rr), statistics.mean(precision)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sizes", default="0,50,100,200,300,all")
+    parser.add_argument("--test-ratio", type=float, default=0.2)
+    parser.add_argument("--seeds", type=int, default=5)
+    parser.add_argument("--out", default="")
+    args = parser.parse_args()
+
+    from fastembed import TextEmbedding
+    rows = review_feedback.read_approved()
+    labeled = [r for r in rows if label(r)]
+    if not labeled:
+        raise SystemExit("의도가 기록된 승인 사례가 없습니다.")
+    encoder = TextEmbedding(MODEL, cache_dir=os.getenv("CAIFE_EMBEDDING_CACHE", "/models"), threads=2)
+    embedded = encoder.embed([embedding_text(r["text"]) for r in rows], batch_size=16)
+    vectors = {r["id"]: v / np.linalg.norm(v) for r, v in zip(rows, embedded, strict=True)}
+
+    results = {}
+    for seed in range(args.seeds):
+        rng = random.Random(seed)
+        test = rng.sample(labeled, max(1, round(len(labeled) * args.test_ratio)))
+        test_ids = {r["id"] for r in test}
+        train = [r for r in rows if r["id"] not in test_ids]
+        rng.shuffle(train)  # 승인 시각이 없어 무작위 순서로 데이터가 쌓이는 과정을 모사한다.
+        for size in args.sizes.split(","):
+            n = len(train) if size == "all" else min(int(size), len(train))
+            for dense in (False, True):
+                key = (n, dense)
+                results.setdefault(key, []).append(metrics(test, train[:n], vectors, dense))
+
+    table = []
+    for (n, dense), runs in sorted(results.items()):
+        hit, mrr, prec = (statistics.mean(x) for x in zip(*runs))
+        table.append({"approved": n, "retrieval": "벡터+문자" if dense else "문자만",
+                      "hit_at_3": round(hit, 3), "mrr": round(mrr, 3), "precision_at_3": round(prec, 3)})
+    meta = {"approved_total": len(rows), "labeled": len(labeled), "test_per_seed": len(test),
+            "seeds": args.seeds, "model": MODEL}
+    print(f"승인 사례 {len(rows)}건 · 평가 질문 {len(test)}건 × 시드 {args.seeds}회 평균")
+    print("| 승인 사례 수 | 검색 | Hit@3 | MRR | Precision@3 |\n|---:|---|---:|---:|---:|")
+    for t in table:
+        print(f"| {t['approved']} | {t['retrieval']} | {t['hit_at_3']:.1%} | {t['mrr']:.3f} | {t['precision_at_3']:.1%} |")
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as stream:
+            json.dump({"meta": meta, "table": table}, stream, ensure_ascii=False, indent=2)
+
+
+if __name__ == "__main__":
+    main()
