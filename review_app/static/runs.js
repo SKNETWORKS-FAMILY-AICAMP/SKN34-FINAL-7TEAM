@@ -2,7 +2,8 @@ const el = id => document.getElementById(id);
 const node = (tag, value) => { const e = document.createElement(tag); e.textContent = value; return e; };
 const field = (dl, title, value) => dl.append(node('dt',title),node('dd',value));
 const drafts = new Map();
-let data, selected, activeJob, page = 1, busy = false, view = '평가 대기', refreshId = 0;
+let data, selected, activeJob, page = 1, busy = false, view = '평가 대기', filter = '';
+let displayedView = view, displayedFilter = filter, listRequestId = 0, comparisonRequestId = 0;
 async function api(url, body) {
   const res = await fetch(url, body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
   const value = await res.json();
@@ -227,13 +228,46 @@ async function refreshQwenTraining(){
   if(el('qwen-training').textContent!==text)el('qwen-training').textContent=text;
 }
 
+async function refreshList(){
+  const request=++listRequestId;
+  const params=new URLSearchParams({view,result:filter,page:String(page)});
+  try{
+    const runs=await api('/api/runs?'+params);
+    if(request!==listRequestId)return;
+    if(view!==displayedView){
+      el('inbox-tab').setAttribute('aria-pressed',String(view==='평가 대기'));
+      el('history-tab').setAttribute('aria-pressed',String(view==='평가 기록'));
+      el('list-heading').textContent=view;
+      const filters=view==='평가 대기'?['실패','검토','오류']:['자동 통과','내 평가'];
+      el('filter').replaceChildren(new Option('전체',''),...filters.map(value=>new Option(value,value)));
+    }
+    displayedView=view;
+    displayedFilter=filter;
+    el('filter').value=filter;
+    data=runs;
+    draw();
+  }catch(error){
+    if(request!==listRequestId)return;
+    view=displayedView;
+    filter=displayedFilter;
+    page=data?.page??1;
+    el('filter').value=filter;
+    throw error;
+  }finally{
+    if(request===listRequestId){
+      el('workspace').inert=false;
+      el('workspace').removeAttribute('aria-busy');
+    }
+  }
+}
 async function refresh(){
-  const request=++refreshId;
-  const params=new URLSearchParams({view,result:el('filter').value,page:String(page)});
-  const [runs, comparisons]=await Promise.all([api('/api/runs?'+params),api('/api/comparisons')]);
-  if(request!==refreshId)return;
-  data=runs;draw();
   refreshQwenTraining().catch(()=>{});
+  await Promise.all([refreshList(),refreshComparisons()]);
+}
+async function refreshComparisons(){
+  const request=++comparisonRequestId;
+  const comparisons=await api('/api/comparisons');
+  if(request!==comparisonRequestId)return;
   const select=el('comparison-case');
   if(!select.length){
     for(const [key,label] of Object.entries(comparisons.cases))select.add(new Option(label,key));
@@ -290,21 +324,21 @@ function start(parent=null, completedCase=false, evaluateSaved=false){
 el('start').onsubmit=e=>{e.preventDefault();start();};
 el('scenario').onchange=()=>{el('utterance').value=data.cases[el('scenario').value].example;};
 el('generate').onchange=()=>{el('utterance').disabled=el('scenario').disabled=el('generate').checked;};
-const updateList=()=>refresh().catch(e=>el('notice').textContent=e.message);
+function updateList(){
+  const workspace=el('workspace');
+  el('notice').textContent='';
+  workspace.inert=view!==displayedView;
+  workspace.setAttribute('aria-busy','true');
+  refreshList().catch(e=>el('notice').textContent=e.message);
+}
 function switchView(next, reload=true){
   if(view===next && reload)return;
-  view=next; page=1;selected=null;
-  el('inbox-tab').setAttribute('aria-pressed',String(view==='평가 대기'));
-  el('history-tab').setAttribute('aria-pressed',String(view==='평가 기록'));
-  el('list-heading').textContent=view;
-  const filters=view==='평가 대기'?['실패','검토','오류']:['자동 통과','내 평가'];
-  el('filter').replaceChildren(new Option('전체',''),...filters.map(value=>new Option(value,value)));
-  el('queue').replaceChildren();el('detail').replaceChildren();
+  view=next;page=1;filter='';
   if(reload)updateList();
 }
 el('inbox-tab').onclick=()=>switchView('평가 대기');
 el('history-tab').onclick=()=>switchView('평가 기록');
-el('filter').onchange=()=>{page=1;updateList();};
+el('filter').onchange=()=>{filter=el('filter').value;page=1;updateList();};
 el('prev-page').onclick=()=>{page--;updateList();};
 el('next-page').onclick=()=>{page++;updateList();};
 async function jobStatus(){

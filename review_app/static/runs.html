@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>주문 실행 평가 · CAIFE Review</title><link rel="stylesheet" href="/assets/review.css"><link rel="stylesheet" href="/assets/runs.css">
-<script type="module" src="/assets/runs.js?v=qwen-training"></script></head><body>
+<script type="module" src="/assets/runs.js?v=review-tab-switch"></script></head><body>
 <header class="top"><div class="shell brand"><span class="mark" aria-hidden="true">C</span> CAIFE Review</div></header>
 <main class="shell"><section class="heading"><h1>주문 실행 평가</h1><a class="button" href="/questions">기존 질문 검수</a></section>
 <div id="metrics" class="metrics" aria-live="polite"></div>
@@ -22,7 +22,7 @@
 <button id="inbox-tab" type="button" aria-pressed="true" aria-controls="queue">평가 대기 <span id="inbox-count"></span></button>
 <button id="history-tab" type="button" aria-pressed="false" aria-controls="queue">평가 기록 <span id="history-count"></span></button>
 </nav>
-<div class="workspace"><aside class="panel"><h2 id="list-heading">평가 대기</h2><label>목록 필터<select id="filter"><option value="">전체</option><option>실패</option><option>검토</option><option>오류</option></select></label>
+<div id="workspace" class="workspace"><aside class="panel"><h2 id="list-heading">평가 대기</h2><label>목록 필터<select id="filter"><option value="">전체</option><option>실패</option><option>검토</option><option>오류</option></select></label>
 <div id="queue"></div><div class="pagination"><button id="prev-page" class="button">이전</button><span id="page"></span><button id="next-page" class="button">다음</button></div></aside>
 <section class="panel detail"><h2>응대 검토</h2><div id="detail"></div></section></div>
 <p id="notice" role="status"></p><details class="panel settings"><summary>학습 결과와 전후 비교</summary><section class="detail"><h2>미학습 주문 전후 비교</h2>
