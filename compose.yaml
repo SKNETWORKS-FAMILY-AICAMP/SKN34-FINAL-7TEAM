@@ -97,7 +97,7 @@ services:
     environment:
       CAIFE_DATABASE_URL: *database-url
       CAIFE_QWEN_TRAINING_DIR: /training
-      CAIFE_QWEN_MAX_STEPS: "${CAIFE_QWEN_MAX_STEPS:-24}"
+      CAIFE_QWEN_MAX_STEPS: "${CAIFE_QWEN_MAX_STEPS:-0}"
       HF_HOME: /models
     cpus: 4
     volumes:

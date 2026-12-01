@@ -221,11 +221,13 @@ async function refreshQwenTraining(){
     preparing:'승인 사례 검증 중',waiting:'검증된 학습 데이터가 더 필요합니다.',loading:'기본 모델 준비 중',
     evaluating_base:'기본 모델 평가 중',training:'학습 중',evaluating_adapter:'학습 모델 평가 중',
     completed:'학습 완료',error:'학습 오류 후 재시도 대기',unavailable:'학습 상태를 불러오지 못했습니다.'};
-  const samples=status.eligible==null?'':' · 학습 가능 '+status.eligible+'건';
-  const steps=status.state==='training'?' · '+status.step+' / '+status.steps+'단계':'';
+  const approvals=status.approved==null?'':' · 승인 '+status.approved+'건';
+  const samples=status.eligible==null?'':' · 주문 검증 통과 '+status.eligible+'건';
+  const steps=status.state==='training'?' · 학습 '+status.step+' / '+status.steps+'건'
+    :status.steps==null?'':' · '+(status.state==='completed'||status.state==='evaluating_adapter'?'학습 반영 ':'학습 예정 ')+status.steps+'건';
   const scores=status.before&&status.after?' · 주문 동작 '+status.before.passed+' → '+status.after.passed+' / '+status.after.total+'건':'';
   const model=status.version?' · 모델 '+status.version:'';
-  const text=(labels[status.state]??'상태 확인 중')+samples+steps+scores+model;
+  const text=(labels[status.state]??'상태 확인 중')+approvals+samples+steps+scores+model;
   if(el('qwen-training').textContent!==text)el('qwen-training').textContent=text;
 }
 

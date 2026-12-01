@@ -18,7 +18,7 @@ from qwen_dataset import Dataset, SYSTEM, encode, read_approvals, same_state
 
 MODEL = "Qwen/Qwen3-0.6B"
 ROOT = Path(os.environ.get("CAIFE_QWEN_TRAINING_DIR", "/training"))
-MAX_STEPS = max(1, int(os.environ.get("CAIFE_QWEN_MAX_STEPS", "24")))
+MAX_STEPS = max(0, int(os.environ.get("CAIFE_QWEN_MAX_STEPS", "0")))
 MIN_APPROVALS = max(1, int(os.environ.get("CAIFE_QWEN_MIN_EXAMPLES", "12")))
 SEQUENCE_SIZE = 768
 POLL_SECONDS = 60
@@ -79,11 +79,12 @@ def train(version, dataset, examples, approved, source_signature):
         total = prompt + answer
         if len(total) <= SEQUENCE_SIZE and len(answer) <= 120:
             prepared.append((total, answer))
-        if len(prepared) == MAX_STEPS:
+        if MAX_STEPS and len(prepared) >= MAX_STEPS:
             break
-    if len(prepared) < min(MIN_APPROVALS, MAX_STEPS):
+    minimum = min(MIN_APPROVALS, MAX_STEPS) if MAX_STEPS else MIN_APPROVALS
+    if len(prepared) < minimum:
         write_status("waiting", approved=approved, eligible=len(examples), trainable=len(prepared),
-                     minimum=min(MIN_APPROVALS, MAX_STEPS))
+                     minimum=minimum)
         return None
     holdout = list(dataset.holdout())
     write_status("evaluating_base", approved=approved, eligible=len(examples), steps=len(prepared))
@@ -99,8 +100,8 @@ def train(version, dataset, examples, approved, source_signature):
     optimizer = torch.optim.AdamW(parameters, lr=2e-4)
     random.Random(42).shuffle(prepared)
     losses = []
+    write_status("training", approved=approved, eligible=len(examples), step=0, steps=len(prepared))
     for step, (tokens, answer) in enumerate(prepared, 1):
-        write_status("training", approved=approved, eligible=len(examples), step=step, steps=len(prepared))
         inputs = torch.tensor([tokens])
         output = model(input_ids=inputs, attention_mask=torch.ones_like(inputs), logits_to_keep=len(answer) + 1)
         # Only answer positions contribute to the supervised loss.
@@ -112,6 +113,7 @@ def train(version, dataset, examples, approved, source_signature):
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
         losses.append(float(loss.detach()))
+        write_status("training", approved=approved, eligible=len(examples), step=step, steps=len(prepared))
     model.gradient_checkpointing_disable()
     write_status("evaluating_adapter", approved=approved, eligible=len(examples), steps=len(prepared))
     after = evaluate(model, tokenizer, dataset, holdout)
@@ -144,7 +146,7 @@ def run():
                 if len(examples) < MIN_APPROVALS:
                     write_status("waiting", approved=len(rows), eligible=len(examples), minimum=MIN_APPROVALS)
                 else:
-                    version = hashlib.sha256(encode([MODEL, SYSTEM, MAX_STEPS, examples[:MAX_STEPS * 3]]).encode()).hexdigest()[:20]
+                    version = hashlib.sha256(encode([MODEL, SYSTEM, MAX_STEPS, examples]).encode()).hexdigest()[:20]
                     path = ROOT / "adapters" / version / "report.json"
                     if path.is_file():
                         write_status("completed", **json.loads(path.read_text(encoding="utf-8")))
