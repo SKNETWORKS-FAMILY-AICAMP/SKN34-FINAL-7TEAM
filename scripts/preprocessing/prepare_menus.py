@@ -135,6 +135,10 @@ def parse_allergens(value):
     return result
 
 
+def is_decaf(raw):
+    return "디카페인" in (raw.get("name") or "") or "디카페인" in (raw.get("categories") or [])
+
+
 def base_shots(raw, description):
     name = re.sub(r"\s+", "", raw.get("name") or "")
     if re.search(r"왕(?:할)?메가", name):
@@ -145,7 +149,7 @@ def base_shots(raw, description):
         return {"status": "available", "value": shots, "source": "수집 메뉴 자료"}
     if stated:
         return {"status": "available", "value": int(stated[1]), "source": "수집 메뉴 설명"}
-    if {"커피", "디카페인"}.intersection(raw.get("categories") or []) and "콜드브루" not in name:
+    if "커피" in (raw.get("categories") or []) and not is_decaf(raw) and "콜드브루" not in name:
         return {"status": "available", "value": 2, "source": "CAIFE 매장 기준", "policy": "regular"}
     return {"status": "unavailable", "value": None}
 
@@ -185,6 +189,7 @@ def structure_menu_facts(raw):
             allergens["status"] = "review_required"
     return {
         "base_shots": base_shots(raw, description),
+        "is_decaf": is_decaf(raw),
         "serving_size": parse_serving_size(raw.get("serving_size_raw")),
         "nutrition": nutrition,
         "allergens": allergens,
@@ -283,6 +288,7 @@ def normalize_one(raw):
         ("컵 용량·표기량 원문", clean_text(raw.get("serving_size_raw"))),
         ("열량 원문", clean_text(raw.get("calories_raw"))),
         ("알레르기 원문", normalized["allergen"]),
+        ("디카페인 안내", "카페인이 아주 적게 들어 있어요." if facts["is_decaf"] else None),
         ("카페인 원문", normalized["caffeine"]),
         ("당류 원문", normalized["sugar"]),
         ("나트륨 원문", clean_text(raw.get("sodium_raw"))),

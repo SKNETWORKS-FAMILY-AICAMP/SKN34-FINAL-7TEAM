@@ -183,7 +183,9 @@ def public_context(repository, evidence, catalog, transcript_history, state):
         row = {"menu_id": menu_id, "name": current["name"], "temperature": current.get("temperature"),
                "description": current.get("description_raw"), "price_krw": current.get("price")}
         shots = facts.get("base_shots") or {}
-        if shots.get("status") == "available":
+        if facts.get("is_decaf"):
+            row["is_decaf"] = True
+        if shots.get("status") == "available" and (not facts.get("is_decaf") or shots.get("policy") == "king"):
             row["base_shots"] = shots["value"]
         volume = facts.get("serving_size") or {}
         if volume.get("status") == "available":

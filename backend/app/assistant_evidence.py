@@ -5,6 +5,7 @@ import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+DECAF_GUIDANCE = "디카페인 메뉴는 카페인이 아주 적게 들어 있어요."
 MENU_TOPICS = {
     "serving_size": r"용량|사이즈|크기|몇미리|몇밀리|몇ml|몇온스",
     "base_shots": r"샷",
@@ -39,9 +40,18 @@ def menu_topics(message):
     return topics
 
 
+def menu_facts(item):
+    facts = dict(item.get("menu_facts") or {})
+    if facts.get("is_decaf") or "디카페인" in item["name"] or "디카페인" in (item.get("categories") or []):
+        facts["is_decaf"] = True
+        if (facts.get("base_shots") or {}).get("policy") == "regular":
+            facts["base_shots"] = {"status": "unavailable", "value": None}
+    return facts
+
+
 class OrderEvidence:
     def __init__(self, menus, aliases, store):
-        self.menus = {item["id"]: item for item in menus if isinstance(item, dict)
+        self.menus = {item["id"]: {**item, "menu_facts": menu_facts(item)} for item in menus if isinstance(item, dict)
                       and isinstance(item.get("id"), str) and isinstance(item.get("name"), str)}
         self.shot_policy = {shot["policy"]: shot["value"] for item in self.menus.values()
                             if (shot := item.get("menu_facts", {}).get("base_shots", {})).get("policy")
@@ -199,6 +209,8 @@ def local_information_action(transcript, evidence, categories, state):
     if evidence["menu_status"] == "unavailable":
         return {"type": "inform", "text": "메뉴 정보를 불러오지 못했어요. 직원에게 문의해 주세요."}
     if not matches:
+        if topics == ["base_shots"] and "디카페인" in message:
+            return {"type": "inform", "text": DECAF_GUIDANCE}
         if topics == ["base_shots"]:
             policies = evidence.get("base_shots_policy", {})
             for pattern, key, label in ((r"왕(?:할)?메가(?:사이즈|커피)?(?:는|은|에|의)?(?:기본)?(?:샷|몇)",
@@ -209,6 +221,9 @@ def local_information_action(transcript, evidence, categories, state):
                     return {"type": "inform", "text": f"{label}는 기본 {policies[key]}샷이에요."}
         return {"type": "inform", "text": "정보가 궁금한 메뉴 이름을 말씀해 주세요."}
     if topics == ["base_shots"]:
+        if all(item["facts"].get("is_decaf") for item in matches):
+            if not all((item["facts"].get("base_shots") or {}).get("policy") == "king" for item in matches):
+                return {"type": "inform", "text": DECAF_GUIDANCE, "clear_info": True}
         shot_values = {(item["facts"].get("base_shots") or {}).get("value") for item in matches}
         names = {item["name"] for item in matches}
         if len(names) == 1 and len(shot_values) == 1 and None not in shot_values:
@@ -223,6 +238,9 @@ def local_information_action(transcript, evidence, categories, state):
     replies = []
     for topic in topics:
         if topic == "base_shots":
+            if facts.get("is_decaf") and (facts.get("base_shots") or {}).get("policy") != "king":
+                replies.append(DECAF_GUIDANCE)
+                continue
             shot = facts.get("base_shots") or {}
             replies.append(f'기본 샷은 {shot["value"]}개예요.' if shot.get("status") == "available"
                            else "기본 샷 수는 등록된 자료에서 확인하기 어려워요.")

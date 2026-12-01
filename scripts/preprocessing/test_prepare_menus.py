@@ -32,6 +32,7 @@ class MenuPreprocessingTests(unittest.TestCase):
             ("왕메가사과유자", ["티"], "", 3),
             ("아메리카노", ["커피"], "[기본4샷]", 4),
             ("콜드브루오리지널", ["커피"], "", None),
+            ("디카페인 카푸치노", ["커피", "디카페인"], "", None),
         )
         for name, categories, description, expected in cases:
             with self.subTest(menu=name):
@@ -39,6 +40,8 @@ class MenuPreprocessingTests(unittest.TestCase):
                 self.assertEqual(item["menu_facts"]["base_shots"]["value"], expected)
                 if expected is not None:
                     self.assertIn(f"기본 샷 수: {expected}샷", document["text"])
+                if "디카페인" in categories:
+                    self.assertIn("카페인이 아주 적게 들어", document["text"])
 
     def test_shared_name_keeps_both_temperatures_and_iced_alias_is_specific(self):
         ice = {"id": "ice", "name": "아메리카노", "temperature": "ICE", "price": 2000}

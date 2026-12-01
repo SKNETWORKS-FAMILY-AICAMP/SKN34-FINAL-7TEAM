@@ -93,6 +93,23 @@ class OrderEvidenceTests(unittest.TestCase):
         _, order_request = self.turn("왕메가 카페라떼에 샷 하나 추가해 주세요.")
         self.assertIsNone(order_request)
 
+    def test_decaf_shots_question_does_not_apply_regular_default(self):
+        old_default = {"status": "available", "value": 2, "policy": "regular"}
+        self.repository = OrderEvidence([
+            {"id": temperature, "name": "디카페인 카푸치노", "temperature": temperature,
+             "menu_facts": {"base_shots": old_default}}
+            for temperature in ("HOT", "ICE")
+        ], [], {})
+        for question in ("디카페인 카푸치노는 샷 추가 안 하면 기본으로 몇 샷 들어가요?",
+                         "아이스 디카페인 카푸치노 몇 샷이에요?", "디카페인은 기본 몇 샷이에요?"):
+            with self.subTest(question=question):
+                evidence, action = self.turn(question)
+                self.assertEqual(action["type"], "inform")
+                self.assertIn("카페인이 아주 적게", action["text"])
+                self.assertNotIn("2샷", action["text"])
+                for item in evidence["menus"]:
+                    self.assertIsNone(item["facts"]["base_shots"]["value"])
+
     def test_allergy_information_uses_selected_item_without_safety_claim(self):
         state = {**self.state, "options": {"menu_id": "latte"}}
         _, action = self.turn("이거 우유 들어갔어요?", state)
