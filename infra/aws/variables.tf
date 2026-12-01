@@ -23,9 +23,9 @@ variable "demo_domain" {
 }
 
 variable "instance_type" {
-  description = "Single x86 EC2 instance for the demo. T3 uses standard CPU credits."
+  description = "Single x86 EC2 instance for the demo. T3 uses standard CPU credits. t3.medium (4 GiB) fits PostgreSQL, Qdrant, embeddings and on-instance image builds."
   type        = string
-  default     = "t3.small"
+  default     = "t3.medium"
 
   validation {
     condition     = contains(["t3.small", "t3.medium"], var.instance_type)
@@ -41,5 +41,27 @@ variable "data_volume_gib" {
   validation {
     condition     = var.data_volume_gib >= 8 && var.data_volume_gib <= 32 && floor(var.data_volume_gib) == var.data_volume_gib
     error_message = "Choose a whole number between 8 and 32 GiB."
+  }
+}
+
+variable "budget_alert_email" {
+  description = "Email for AWS Budgets cost alerts. Leave empty to skip creating the budget."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.budget_alert_email == "" || can(regex("^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$", var.budget_alert_email))
+    error_message = "Enter a valid email address, or leave it empty to skip the budget."
+  }
+}
+
+variable "monthly_budget_usd" {
+  description = "Monthly account cost limit in USD for the budget alert. 20 USD is about 30,000 KRW."
+  type        = number
+  default     = 20
+
+  validation {
+    condition     = var.monthly_budget_usd > 0
+    error_message = "The budget must be greater than zero."
   }
 }

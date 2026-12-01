@@ -1,2 +1,9 @@
 aws_region  = "ap-northeast-2"
 demo_domain = "demo.example.com"
+
+# t3.small(2 GiB)은 서버 이미지 빌드와 임베딩 서비스에 메모리가 부족할 수 있습니다.
+instance_type = "t3.medium"
+
+# 비용 알림을 받을 이메일을 넣으면 월 예산 알림을 만듭니다. 비워 두면 만들지 않습니다.
+budget_alert_email = ""
+monthly_budget_usd = 20

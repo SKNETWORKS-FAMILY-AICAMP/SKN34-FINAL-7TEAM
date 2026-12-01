@@ -50,7 +50,31 @@ run "demo_security" {
   }
 
   assert {
-    condition     = aws_instance.demo.instance_type == "t3.small"
+    condition     = aws_instance.demo.instance_type == "t3.medium"
     error_message = "The default should be the demo-sized EC2 instance."
+  }
+
+  assert {
+    condition     = length(aws_budgets_budget.monthly) == 0
+    error_message = "The budget is skipped when no alert email is set."
+  }
+}
+
+run "budget_alert" {
+  command = plan
+
+  variables {
+    demo_domain        = "demo.example.com"
+    budget_alert_email = "alerts@example.com"
+  }
+
+  assert {
+    condition = (
+      length(aws_budgets_budget.monthly) == 1 &&
+      aws_budgets_budget.monthly[0].limit_amount == "20.00" &&
+      aws_budgets_budget.monthly[0].limit_unit == "USD" &&
+      aws_budgets_budget.monthly[0].time_unit == "MONTHLY"
+    )
+    error_message = "An alert email creates a monthly 20 USD cost budget."
   }
 }

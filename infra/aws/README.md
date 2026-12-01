@@ -1,10 +1,10 @@
 # CAIFE AWS 발표 배포
 
-발표용 기본 구성은 서울 리전의 EC2 한 대(t3.small)입니다. 인터넷 게이트웨이를 거쳐 공개 HTTPS로 접속하고, 관리 접속은 AWS Systems Manager Session Manager를 사용합니다. 프런트는 Caddy가 정적 파일로 제공하고, 허용된 키오스크 API만 FastAPI로 전달합니다. 리뷰는 필요할 때 서버의 루프백 포트에서만 실행합니다. NAT Gateway와 공개 SSH 포트는 구성에 포함하지 않습니다.
+발표용 기본 구성은 서울 리전의 EC2 한 대(t3.medium, 메모리 4GiB)입니다. 인터넷 게이트웨이를 거쳐 공개 HTTPS로 접속하고, 관리 접속은 AWS Systems Manager Session Manager를 사용합니다. 프런트는 Caddy가 정적 파일로 제공하고, 허용된 키오스크 API만 FastAPI로 전달합니다. 리뷰는 필요할 때 서버의 루프백 포트에서만 실행합니다. NAT Gateway와 공개 SSH 포트는 구성에 포함하지 않습니다.
 
 ## 준비
 
-- AWS CLI에 로그인하고 EC2, VPC, EBS, S3, IAM 역할을 생성할 권한을 확인합니다. Session Manager로 접속할 운영자 권한도 필요합니다.
+- AWS CLI에 로그인하고 EC2, VPC, EBS, S3, IAM 역할을 생성할 권한을 확인합니다. 예산 알림을 쓰면 AWS Budgets 권한도 필요합니다. Session Manager로 접속할 운영자 권한도 필요합니다.
 - 사용할 공개 DNS 도메인이나 서브도메인 하나를 준비합니다. 기본 설정은 해당 이름으로 HTTPS 인증서를 발급합니다.
 - 권한이 있는 메뉴 자료와 로컬 시연에 사용할 OpenAI API 키를 준비합니다.
 
@@ -22,6 +22,8 @@ terraform -chdir=infra/aws plan -out=caife.tfplan
 ```
 
 계획과 사용 계정을 확인한 뒤 아래 명령으로 리소스를 생성합니다. EC2, EBS, 공개 IPv4, S3 사용에는 AWS 요금이 발생할 수 있습니다.
+
+서울 리전 온디맨드 단가 기준 추정으로, 기본 구성(t3.medium, EBS 28GiB, 고정 IPv4 1개)을 7일 유지하면 약 10달러, 한 달 유지하면 약 44달러입니다. t3.small은 7일 약 6달러이지만 PostgreSQL, Qdrant, 임베딩 서비스와 서버에서의 이미지 빌드를 함께 돌리기에는 메모리 2GiB가 빠듯합니다. 인스턴스를 중지해도 EBS와 고정 IPv4 요금은 계속 발생하므로 발표 후에는 스택을 정리합니다. `terraform.tfvars`에 `budget_alert_email`을 넣으면 월 `monthly_budget_usd`(기본 20달러, 약 3만원) 예산에 대해 실제 비용 50%·80%와 예상 비용 100%를 넘을 때 이메일 알림을 보냅니다. 알림은 계정 전체 비용 기준이며 리소스를 자동으로 멈추지 않습니다.
 
 ```powershell
 terraform -chdir=infra/aws apply caife.tfplan
