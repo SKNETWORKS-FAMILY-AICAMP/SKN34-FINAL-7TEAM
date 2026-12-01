@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>주문 실행 평가 · CAIFE Review</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/assets/review.css"><link rel="stylesheet" href="/assets/runs.css">
-<script type="module" src="/assets/runs.js?v=qwen-full-training"></script></head><body>
+<script type="module" src="/assets/runs.js?v=review-comparisons"></script></head><body>
 <header class="top"><div class="shell brand"><span class="mark" aria-hidden="true">C</span> CAIFE Review</div></header>
 <main class="shell"><section class="heading"><h1>주문 실행 평가</h1><a class="button" href="/questions">기존 질문 검수</a></section>
 <div id="metrics" class="metrics" aria-live="polite"></div>
@@ -31,5 +31,5 @@
 <form id="compare"><label>평가할 상황<select id="comparison-case"></select></label>
 <button class="button primary" id="comparison-start" disabled>같은 주문을 적용 전후로 실행</button></form>
 <p class="meta">두 조건 모두 GPT를 호출합니다. 전체 평가는 7개 상황을 각각 두 번 실행합니다.</p>
-<div id="comparison-results" aria-live="polite"></div></section><section class="panel"><h2>Qwen 자동 파인튜닝</h2><div id="qwen-training" aria-live="polite"></div>
+<div id="comparison-results" aria-live="polite"></div></section><section class="panel">
 <h2>주문 의도 분류 학습</h2><div id="training"></div><p><a href="/api/runs/approved.jsonl" download>승인한 주문 사례 내려받기</a></p></section></details></main></body></html>
