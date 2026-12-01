@@ -17,6 +17,7 @@ from .vector_client import feedback_scores
 _snapshot = ContextVar("feedback_snapshot", default=None)
 _trace = ContextVar("feedback_trace", default=None)
 _trial = ContextVar("feedback_trial", default=None)
+_top_k = ContextVar("feedback_top_k", default=3)
 
 
 def normalized(text):
@@ -52,8 +53,9 @@ def approved_from(con, tables):
 
 
 @contextmanager
-def feedback_scope(examples=None, trial=None):
+def feedback_scope(examples=None, trial=None, top_k=None):
     ids = []
+    top_token = _top_k.set(top_k or _top_k.get())
     trial_token = _trial.set(trial)
     token = _snapshot.set(examples)
     trace = _trace.set(ids)
@@ -63,6 +65,7 @@ def feedback_scope(examples=None, trial=None):
         _trace.reset(trace)
         _snapshot.reset(token)
         _trial.reset(trial_token)
+        _top_k.reset(top_token)
 
 
 def trial_feedback():
@@ -123,7 +126,7 @@ def select_examples(text, state, history):
             score += .1 * (before.get("phase") == state["phase"])
         score += .1 * len(context & features) / max(1,len(context | features))
         ranked.append((score, row.get("authority") == "human", row))
-    selected = [row for _, _, row in sorted(ranked, key=lambda hit: (hit[0], hit[1]), reverse=True)[:3]]
+    selected = [row for _, _, row in sorted(ranked, key=lambda hit: (hit[0], hit[1]), reverse=True)[:_top_k.get()]]
     if _trace.get() is not None:
         _trace.get().extend(row["id"] for row in selected)
     return [{k:(v[:600] if isinstance(v,str) else v) for k,v in row.items() if k != "id"}

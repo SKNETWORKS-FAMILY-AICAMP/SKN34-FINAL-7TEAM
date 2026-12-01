@@ -56,3 +56,6 @@ aside .panel + .panel,main>.panel {margin-top:16px}
 .queue-time { display:block; font-size:.82rem; color:#496153; margin-top:4px; }
 #queue button[aria-pressed="true"] { border-color:#83a48d; }
 .supervisor .review-note { margin-inline-start:0; }
+.comparison-table { width:100%; border-collapse:collapse; margin:8px 0 12px; font-variant-numeric:tabular-nums; }
+.comparison-table th,.comparison-table td { border-bottom:1px solid #d6e0d9; padding:6px 8px; text-align:right; }
+.comparison-table th:first-child,.comparison-table td:first-child { text-align:left; }

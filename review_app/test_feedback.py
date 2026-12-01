@@ -60,6 +60,28 @@ class FeedbackTest(unittest.TestCase):
             comparisons.compare(comparisons.Request(id=report_id,case="quantity"))
             self.assertEqual(len(requests),count)
 
+    def test_growth_curve_and_speed_variants_report_every_condition(self):
+        from backend.app.openai_order import order_effort
+        seen=[]
+        def decide(key,payload):
+            seen.append((order_effort(),len(payload.get("approved_examples",[]))))
+            corrected=bool(payload.get("approved_examples"))
+            return {"actions":[{"type":"set_cart_quantity","line_id":payload["state"]["cart"][0]["line_id"],
+                                "quantity":1 if corrected else 3}],"customer_reply":None}
+        with patch.object(planner,"decide_order",side_effect=decide), patch.object(review,"agent",return_value={"verdict":"통과","reason":"검증"}):
+            review.approve(self.rid,review.Approval(kind="quantity",quantity=1,feedback="최종 수량으로 바꾸세요."))
+            comparisons.compare(comparisons.Request(id=uuid4(),case="quantity",sizes=[0,100]))
+            report=comparisons.comparisons()["reports"][0]
+            self.assertEqual([a["key"] for a in report["arms"]],["n0","n1"])
+            self.assertEqual([report["summary"][k]["state_match"] for k in ("n0","n1")],[0,1])
+            self.assertIsNotNone(report["summary"]["n1"]["p95_ms"])
+            seen.clear()
+            comparisons.compare(comparisons.Request(id=uuid4(),case="quantity",variants=True))
+            report=comparisons.comparisons()["reports"][0]
+            self.assertEqual(len(report["arms"]),4)
+            self.assertEqual(sorted(seen),[("low",1),("low",1),("medium",1),("medium",1)])
+            self.assertTrue(all(report["summary"][a["key"]]["state_match"]==1 for a in report["arms"]))
+
     def test_plain_hours_bypasses_gpt_and_preserves_the_cart(self):
         text = "오늘 몇 시까지 문 열어요?"
         prepared = review.replay(self.items, self.spec["initial"], text)

@@ -42,3 +42,25 @@ class VectorFeedbackTests(unittest.TestCase):
     def test_embedding_expands_common_menu_abbreviation_only(self):
         self.assertEqual(embedding_text("아아 두 잔"), "아이스 아메리카노 두 잔")
         self.assertEqual(embedding_text("디카페인 아메리카노"), "디카페인 아메리카노")
+
+
+class OrderRequestSettingsTests(unittest.TestCase):
+    def test_reasoning_override_and_prompt_cache_key(self):
+        from app import openai_order
+        from app.provider_usage import guard_requests
+        bodies = []
+
+        def stop(body):
+            bodies.append(body)
+            raise ValueError("stop")
+
+        with patch.dict(os.environ, CAIFE_OPENAI_ORDER_MODEL="gpt-6.2-sol"), guard_requests(stop):
+            for effort in (None, "low"):
+                with openai_order.reasoning_effort(effort), self.assertRaises(ValueError):
+                    openai_order.decide_order("key", {})
+        self.assertEqual([b["reasoning"]["effort"] for b in bodies], ["medium", "low"])
+        self.assertEqual({b["prompt_cache_key"] for b in bodies}, {openai_order.PROMPT_CACHE_KEY})
+
+
+if __name__ == "__main__":
+    unittest.main()

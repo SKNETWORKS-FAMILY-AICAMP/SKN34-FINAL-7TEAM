@@ -1,5 +1,7 @@
 import json
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from .provider_usage import before_request, record_response
 from typing import Annotated, Literal
@@ -10,6 +12,23 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 
 DEFAULT_MODEL = "gpt-6.2-sol"
+# 고정 지침이 같은 요청끼리 프롬프트 캐시를 공유하게 하는 키. 지침을 바꾸면 버전을 올린다.
+PROMPT_CACHE_KEY = "caife-order-v1"
+_effort = ContextVar("caife_reasoning_effort", default=None)
+
+
+@contextmanager
+def reasoning_effort(effort):
+    """비교 평가에서만 이 범위의 추론량을 바꾼다. None이면 운영 설정을 따른다."""
+    token = _effort.set(effort)
+    try:
+        yield
+    finally:
+        _effort.reset(token)
+
+
+def order_effort():
+    return _effort.get() or os.environ.get("CAIFE_ORDER_REASONING") or "medium"
 
 
 def order_model():
@@ -148,9 +167,10 @@ def decide_order(key, payload):
         "text": {"format": {"type": "json_schema", "name": "caife_order", "strict": True, "schema": response_schema()}},
         "max_output_tokens": 600,
         "store": False,
+        "prompt_cache_key": PROMPT_CACHE_KEY,
     }
     if body["model"].startswith("gpt-6."):
-        body["reasoning"] = {"effort": "medium"}
+        body["reasoning"] = {"effort": order_effort()}
         body["max_output_tokens"] = 3600
     elif body["model"].startswith("gpt-5.4"):
         body["reasoning"] = {"effort": "low"}

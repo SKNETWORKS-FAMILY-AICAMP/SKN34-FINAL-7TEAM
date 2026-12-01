@@ -277,14 +277,23 @@ async function refreshComparisons(){
   for(const report of comparisons.reports){
     const section=node('details','');section.open=target.childElementCount===0;
     section.append(node('summary',report.status+' · '+report.planned+'개 상황 · 승인 사례 '+report.approved+'건'));
-    for(const [arm,name] of [['before','적용 전'],['after','적용 후']]){
+    const arms=(report.arms??[{key:'before',label:'적용 전'},{key:'after',label:'적용 후'}]).map(a=>[a.key,a.label]);
+    const table=node('table','');table.className='comparison-table';
+    const head=table.createTHead().insertRow();
+    for(const h of ['조건','상태 일치','판정 통과','오류','중앙값','p95','토큰','비용'])head.append(node('th',h));
+    const body=table.createTBody();
+    for(const [arm,name] of arms){
       const s=report.summary[arm];if(!s)continue;
-      section.append(node('p',name+' · 통과 '+s.passed+'/'+s.completed+' · 오류 '+s.errors+'건 · 주문 처리 중앙값 '+(s.median_ms??'—')+'ms · '+s.tokens.toLocaleString()+'토큰 · '+cost([s])));
+      const tr=body.insertRow();
+      for(const v of [name,(s.state_match??'—')+'/'+s.completed,s.passed+'/'+s.completed,s.errors+'건',
+        s.median_ms!=null?(s.median_ms/1000).toFixed(2)+'초':'—',s.p95_ms!=null?(s.p95_ms/1000).toFixed(2)+'초':'—',
+        s.tokens.toLocaleString(),cost([s])])tr.append(node('td',v));
     }
+    section.append(table);
     for(const row of report.results){
-      const detail=node('details','');detail.append(node('summary',row.title+' · '+(row.before?.status??'대기')+' → '+(row.after?.status??'대기')));
+      const detail=node('details','');detail.append(node('summary',row.title+' · '+arms.map(([arm])=>row[arm]?.status??'대기').join(' → ')));
       detail.append(node('p',row.text));
-      for(const [arm,name] of [['before','적용 전'],['after','적용 후']]){
+      for(const [arm,name] of arms){
         const r=row[arm];if(!r)continue;
         detail.append(node('p',name+' · 참고 사례 '+r.used.length+'건 · '+r.ms+'ms · '+cost([r])+' · '+(r.reason??'')));
         const names=r.names??{};
@@ -303,7 +312,9 @@ el('compare').onsubmit=e=>{
   e.preventDefault();
   task(async()=>{
     const progress=setInterval(()=>refresh().catch(()=>{}),5000);
-    try{await api('/api/comparisons',{id:crypto.randomUUID(),case:el('comparison-case').value});}
+    const mode=el('comparison-mode').value;
+    const options=mode==='curve'?{sizes:[0,100,300,100000]}:mode==='variants'?{variants:true}:{};
+    try{await api('/api/comparisons',{id:crypto.randomUUID(),case:el('comparison-case').value,...options});}
     finally{clearInterval(progress);}
   },'전후 비교를 저장했습니다.');
 };
