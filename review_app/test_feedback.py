@@ -105,6 +105,10 @@ class FeedbackTest(unittest.TestCase):
             self.assertTrue(all(p["summary"]["completed"]==len(CASES) for p in curve["points"]))
             self.assertFalse(any(r["id"].startswith("curve:") for r in comparisons.comparisons()["reports"]))
             self.assertTrue(rag_curve.lock.acquire(blocking=False)); rag_curve.lock.release()
+            with closing(review.db()) as con,con:
+                con.execute("UPDATE kiosk_runs SET status='통과',detail=? WHERE id=?",(review.encode({"mismatch":[]}),str(self.rid)))
+            batch=rag_curve.batches(1)
+            self.assertEqual((batch["total"],batch["batches"][0]["passed"],batch["batches"][0]["state_match"]),(1,1,1))
 
     def test_supervisor_can_accept_an_ambiguous_but_correct_response_as_is(self):
         line=self.prepared["turn"]["state"]["cart"][0]["line_id"]

@@ -132,6 +132,27 @@ def curve():
             "error": state["error"], "points": points(), "cases": len(CASES)}
 
 
+def batches(size=STEP):
+    """자동·수동으로 처음 평가한 질문을 순서대로 size건씩 묶어 첫 판정 통과율과 기대 상태 일치율을 계산한다.
+    재시도(교정 재실행)는 제외한다. 묶음이 뒤로 갈수록 더 많은 승인 사례를 참고한 상태에서 처리된 질문이다."""
+    with closing(review.db()) as con:
+        rows = con.execute("""SELECT status, json_extract(detail,'$.mismatch') AS mismatch FROM kiosk_runs
+            WHERE parent IS NULL AND json_extract(detail,'$.trial_kind') IS NULL
+            AND status IN ('통과','실패','검토','오류') ORDER BY rowid""").fetchall()
+    result = []
+    for start in range(0, len(rows) - size + 1, size):
+        chunk = rows[start:start + size]
+        matched = sum(r["status"] != "오류" and (r["mismatch"] in (None, "", "[]")) for r in chunk)
+        result.append({"end": start + size, "passed": sum(r["status"] == "통과" for r in chunk) / size,
+                       "state_match": matched / size, "errors": sum(r["status"] == "오류" for r in chunk)})
+    return {"size": size, "total": len(rows), "batches": result}
+
+
+@router.get("/batches")
+def batch_curve():
+    return batches()
+
+
 @router.get("/retrieval")
 def retrieval_curve():
     result = retrieval()

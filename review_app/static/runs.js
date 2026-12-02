@@ -379,7 +379,7 @@ el('history-tab').onclick=()=>switchView('평가 기록');
 el('list-retry').onclick=updateList;
 el('curve-tab').onclick=()=>showCurve(true);
 const SERIES={hit:'#2f6fb0',lexical:'#9aa7b1',state:'#245b40',judge:'#c07a12',median:'#245b40',p95:'#b5473a'};
-function lineChart(target,series,{max,unit}){
+function lineChart(target,series,{max,unit,xLabel='승인 사례 수 (건)'}){
   const W=520,H=260,L=46,R=12,T=14,B=34,ns='http://www.w3.org/2000/svg';
   const xs=series.flatMap(s=>s.points.map(p=>p[0]));
   const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('role','img');
@@ -391,7 +391,7 @@ function lineChart(target,series,{max,unit}){
     add('text',{x:L-6,y:y(v)+4,'text-anchor':'end','font-size':11,fill:'#496153'},unit==='%'?Math.round(v*100)+'%':v.toFixed(1));}
   const ticks=[...new Set(xs)].sort((a,b)=>a-b);
   for(const t of ticks)add('text',{x:x(t),y:H-B+16,'text-anchor':'middle','font-size':11,fill:'#496153'},t);
-  add('text',{x:(L+W-R)/2,y:H-4,'text-anchor':'middle','font-size':11,fill:'#496153'},'승인 사례 수 (건)');
+  add('text',{x:(L+W-R)/2,y:H-4,'text-anchor':'middle','font-size':11,fill:'#496153'},xLabel);
   for(const s of series){
     if(!s.points.length)continue;
     const pts=[...s.points].sort((a,b)=>a[0]-b[0]);
@@ -430,6 +430,15 @@ async function loadCurve(recompute=false){
       for(const v of [p.approved+'건',kinds[p.kind]??p.kind,p.status==='완료'?s.state_match+'/'+s.completed:p.status,p.status==='완료'?s.passed+'/'+s.completed:'—',
         s.median_ms!=null?(s.median_ms/1000).toFixed(2)+'초':'—',s.p95_ms!=null?(s.p95_ms/1000).toFixed(2)+'초':'—',s.completed?cost([s]):'—'])r.append(node('td',v));}
     el('curve-table').replaceChildren(t);
+    const b=await api('/api/curve/batches').catch(()=>null);
+    if(b){
+      lineChart(el('curve-batches'),[
+        {name:'첫 판정 통과율',color:SERIES.judge,points:b.batches.map(x=>[x.end,x.passed])},
+        {name:'기대 상태 일치율',color:SERIES.state,dash:'5 4',points:b.batches.map(x=>[x.end,x.state_match])},
+      ],{max:1,unit:'%',xLabel:'평가한 질문 수 (건)'});
+      const last=b.batches.slice(-2);
+      el('curve-batches-note').textContent='처음 평가한 질문 '+b.total+'건'+(last.length===2?' · 최근 두 묶음 통과율 변화 '+((last[1].passed-last[0].passed)*100).toFixed(1)+'%p':'')+' · 재시도는 제외';
+    }
     if(c.running&&!el('curve-panel').hidden)setTimeout(()=>loadCurve(),5000);
   }catch(e){el('curve-status').textContent=e.message;}
 }
