@@ -99,6 +99,19 @@ def evaluate(rows, encoder, sizes="every100", test_ratio=0.2, seeds=5, center=Fa
     return {"meta": meta, "table": table}
 
 
+def show(rows, encoder, queries):
+    """질문마다 운영 순위 로직이 고르는 상위 3건을 출력한다(승인 사례 전체 대상)."""
+    texts = [embedding_text(r["text"]) for r in rows] + [embedding_text(q) for q in queries]
+    embedded = list(encoder.embed(texts, batch_size=16))
+    vectors = {r["id"]: v / np.linalg.norm(v) for r, v in zip(rows, embedded, strict=False)}
+    for i, q in enumerate(queries):
+        v = embedded[len(rows) + i]
+        vectors["__query__"] = v / np.linalg.norm(v)
+        ids = ranked_ids({"id": "__query__", "text": q}, rows, vectors, True)
+        by_id = {r["id"]: r for r in rows}
+        print(f"### {q} :: " + " | ".join(f"[{label(by_id[x]) or '-'}] {by_id[x]['text'][:30]}" for x in ids[:TOP_K]))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sizes", default="every100")
@@ -106,15 +119,25 @@ def main():
     parser.add_argument("--seeds", type=int, default=5)
     parser.add_argument("--out", default="")
     parser.add_argument("--center", action="store_true")
+    parser.add_argument("--gate", type=float, default=None,
+                        help="의미 점수 차단 기준(글자 유사도). 음수면 차단하지 않음. 생략하면 운영값")
+    parser.add_argument("--weight", type=float, default=None, help="근거 없는 의미 점수에 곱할 값. 생략하면 운영값")
+    parser.add_argument("--show", nargs="*", default=[], help="이 질문들의 상위 3건을 함께 출력")
     args = parser.parse_args()
 
     from fastembed import TextEmbedding
+    if args.gate is not None:
+        review_feedback.DENSE_MIN_LEXICAL = None if args.gate < 0 else args.gate
+    if args.weight is not None:
+        review_feedback.UNSUPPORTED_DENSE_WEIGHT = args.weight
     encoder = TextEmbedding(MODEL, cache_dir=os.getenv("CAIFE_EMBEDDING_CACHE", "/models"), threads=2)
     try:
         report = evaluate(review_feedback.read_approved(), encoder, args.sizes, args.test_ratio, args.seeds, args.center)
     except ValueError as error:
         raise SystemExit(str(error)) from None
     meta, table = report["meta"], report["table"]
+    if args.show:
+        show(review_feedback.read_approved(), encoder, args.show)
     print(f"승인 사례 {meta['approved_total']}건 · 평가 질문 {meta['test_per_seed']}건 × 시드 {args.seeds}회 평균")
     print("| 승인 사례 수 | 검색 | Hit@3 | MRR | Precision@3 |\n|---:|---|---:|---:|---:|")
     for t in table:

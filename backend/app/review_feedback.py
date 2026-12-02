@@ -12,7 +12,13 @@ from pathlib import Path
 from psycopg import Error as PostgresError
 
 from .review_postgres import connect_postgres, postgres_url
-from .vector_client import feedback_scores
+from .vector_client import embedding_text, feedback_scores
+
+# 의미 점수만 높고 글자·핵심 단서가 거의 겹치지 않는 후보는 의미 점수를 깎는다.
+# 임베딩 모델이 일부 짧은 문장을 거의 모든 질문과 가깝다고 계산하는 허브 현상을 줄이기 위함이다.
+# DENSE_MIN_LEXICAL이 None이면 깎지 않고, UNSUPPORTED_DENSE_WEIGHT가 0이면 완전히 버린다.
+DENSE_MIN_LEXICAL = 0.05
+UNSUPPORTED_DENSE_WEIGHT = 0  # 2026-12-02 비교: 0.5→적중률 86.3%지만 허브 잔존, 0→85.3%이고 허브 제거
 
 _snapshot = ContextVar("feedback_snapshot", default=None)
 _trace = ContextVar("feedback_trace", default=None)
@@ -73,7 +79,7 @@ def trial_feedback():
 
 
 def grams(text):
-    word = re.sub(r"(주세요|주실래요|주십시오|해주오|주셔요|주이소|해주세요|부탁해요)[.!?]*$", "", normalized(text))
+    word = re.sub(r"(주세요|주실래요|주십시오|해주오|주셔요|주이소|해주세요|부탁해요)[.!?]*$", "", normalized(embedding_text(text)))
     return {word[i:i+2] for i in range(len(word)-1)}
 
 
@@ -115,6 +121,8 @@ def select_examples(text, state, history):
         lexical = len(query_grams & features) / max(1, len(query_grams | features))
         shared_cue = any(re.search(CUES[i], candidate) for i in cues)
         similarity = semantic.get(row["id"], 0)
+        if DENSE_MIN_LEXICAL is not None and query != candidate and not shared_cue and lexical < DENSE_MIN_LEXICAL:
+            similarity *= UNSUPPORTED_DENSE_WEIGHT
         if query != candidate and lexical < .13 and not shared_cue and not similarity:
             continue
         score = 2 * (query == candidate) + lexical + .35 * shared_cue + .25 * (row.get("authority") == "human")

@@ -31,6 +31,20 @@ class VectorFeedbackTests(unittest.TestCase):
                 self.assertEqual(review_feedback.select_examples("아아 두 잔 주세요", {"cart": []}, []), [])
             self.assertEqual(scores.call_count, 1)
 
+    def test_dense_score_without_any_shared_evidence_cannot_outrank_supported_case(self):
+        hub = {"id": "hub", "text": "이번 주 토요일 부산행 기차표 두 장 예매해 줄래요?"}
+        match = {"id": "match", "text": "라떼 한 잔 취소해 주세요"}
+        with patch.object(review_feedback, "read_approved", return_value=[hub, match]), patch.object(
+            review_feedback, "feedback_scores", return_value={"hub": .95, "match": .7}
+        ):
+            hits = review_feedback.select_examples("라떼 한 잔 빼 주세요", {"cart": []}, [])
+        self.assertEqual(hits[0]["text"], match["text"])
+        with patch.object(review_feedback, "read_approved", return_value=[hub, match]), patch.object(
+            review_feedback, "feedback_scores", return_value={"hub": .95, "match": .7}
+        ), patch.object(review_feedback, "UNSUPPORTED_DENSE_WEIGHT", 0):
+            hits = review_feedback.select_examples("라떼 한 잔 빼 주세요", {"cart": []}, [])
+        self.assertEqual([h["text"] for h in hits], [match["text"]])
+
     def test_unavailable_vector_service_preserves_lexical_search(self):
         row = {"id": "one", "text": "커피 보여 줘요"}
         with patch.object(review_feedback, "read_approved", return_value=[row]), patch.object(
