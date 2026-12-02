@@ -23,7 +23,9 @@ TOP_K, CANDIDATES, THRESHOLD = 3, 15, 0.52
 
 
 def label(row):
-    return row.get("intent") or row.get("case")
+    # case=customer는 자유 생성 사례 전체(약 75%)를 묶는 값이라 정답 기준으로 쓰면 적중률이 부풀려진다.
+    # 의도 라벨이 있는 사례만 평가 질문·정답 판정에 사용한다.
+    return row.get("intent")
 
 
 def ranked_ids(query, pool, vectors, dense):
@@ -59,13 +61,17 @@ def metrics(queries, pool, vectors, dense):
     return statistics.mean(hits), statistics.mean(rr), statistics.mean(precision)
 
 
-def evaluate(rows, encoder, sizes="every100", test_ratio=0.2, seeds=5):
+def evaluate(rows, encoder, sizes="every100", test_ratio=0.2, seeds=5, center=False):
     """sizes는 쉼표로 나눈 건수와 all, 또는 every100(0부터 100건 간격과 전체)이다."""
     labeled = [r for r in rows if label(r)]
     if not labeled:
         raise ValueError("의도가 기록된 승인 사례가 없습니다.")
     embedded = encoder.embed([embedding_text(r["text"]) for r in rows], batch_size=16)
     vectors = {r["id"]: v / np.linalg.norm(v) for r, v in zip(rows, embedded, strict=True)}
+    if center:
+        # 모든 문장이 비슷한 방향을 공유하면 일부 사례가 어떤 질문에도 가깝게 나온다(허브 현상). 평균을 빼서 완화한다.
+        mean = np.mean(list(vectors.values()), axis=0)
+        vectors = {k: (v - mean) / np.linalg.norm(v - mean) for k, v in vectors.items()}
 
     results = {}
     test_size = max(1, round(len(labeled) * test_ratio))
@@ -89,7 +95,7 @@ def evaluate(rows, encoder, sizes="every100", test_ratio=0.2, seeds=5):
         table.append({"approved": n, "retrieval": "벡터+문자" if dense else "문자만",
                       "hit_at_3": round(hit, 3), "mrr": round(mrr, 3), "precision_at_3": round(prec, 3)})
     meta = {"approved_total": len(rows), "labeled": len(labeled), "test_per_seed": test_size,
-            "seeds": seeds, "model": MODEL}
+            "seeds": seeds, "model": MODEL, "center": center}
     return {"meta": meta, "table": table}
 
 
@@ -99,12 +105,13 @@ def main():
     parser.add_argument("--test-ratio", type=float, default=0.2)
     parser.add_argument("--seeds", type=int, default=5)
     parser.add_argument("--out", default="")
+    parser.add_argument("--center", action="store_true")
     args = parser.parse_args()
 
     from fastembed import TextEmbedding
     encoder = TextEmbedding(MODEL, cache_dir=os.getenv("CAIFE_EMBEDDING_CACHE", "/models"), threads=2)
     try:
-        report = evaluate(review_feedback.read_approved(), encoder, args.sizes, args.test_ratio, args.seeds)
+        report = evaluate(review_feedback.read_approved(), encoder, args.sizes, args.test_ratio, args.seeds, args.center)
     except ValueError as error:
         raise SystemExit(str(error)) from None
     meta, table = report["meta"], report["table"]
