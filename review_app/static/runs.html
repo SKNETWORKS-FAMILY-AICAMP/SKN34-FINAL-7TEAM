@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>주문 실행 평가 · CAIFE Review</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/assets/review.css"><link rel="stylesheet" href="/assets/runs.css">
-<script type="module" src="/assets/runs.js?v=review-batches"></script></head><body>
+<script type="module" src="/assets/runs.js?v=review-cache"></script></head><body>
 <header class="top"><div class="shell brand"><span class="mark" aria-hidden="true">C</span> CAIFE Review</div></header>
 <main class="shell"><section class="heading"><h1>주문 실행 평가</h1><a class="button" href="/questions">기존 질문 검수</a></section>
 <div id="metrics" class="metrics" aria-live="polite"></div>
@@ -25,13 +25,13 @@
 </nav>
 <section id="curve-panel" class="panel curve" hidden><h2>RAG 성장 곡선</h2>
 <p id="curve-status" class="meta" role="status">곡선을 불러오는 중입니다.</p>
-<div class="curve-actions"><button type="button" class="button primary" id="curve-now">지금 평가 실행</button>
-<button type="button" class="button" id="curve-backfill">0건부터 100건 간격 곡선 재현</button>
+<div class="curve-actions"><button type="button" class="button" id="curve-now">고정 7문항 평가 (보조)</button>
+<button type="button" class="button" id="curve-backfill" hidden>0건부터 100건 간격 곡선 재현</button>
 <button type="button" class="button" id="curve-retrieval-run">검색 품질 다시 계산 (무료)</button></div>
 <p class="meta">승인 사례가 100건을 넘을 때마다 고정 발화 7개를 자동으로 평가합니다(GPT 호출, 1회 약 14회 호출). 검색 품질은 GPT 없이 계산합니다.</p>
-<div class="curve-grid"><figure><figcaption>정확도 · 기대 장바구니 상태 일치율과 검색 Hit@3</figcaption><div id="curve-accuracy"></div></figure>
-<figure><figcaption>속도 · 주문 처리 시간 (초)</figcaption><div id="curve-speed"></div></figure>
-<figure><figcaption>실제 질문 정확도 · 평가한 질문 100건 묶음별 첫 판정</figcaption><div id="curve-batches"></div><p class="meta" id="curve-batches-note"></p></figure></div>
+<div class="curve-grid"><figure><figcaption>정확도 · 랜덤 생성 질문 100건 묶음별 첫 판정</figcaption><div id="curve-batches"></div><p class="meta" id="curve-batches-note"></p></figure>
+<figure><figcaption>속도 · 같은 묶음의 주문 처리 시간 (초)</figcaption><div id="curve-speed"></div></figure>
+<figure><figcaption>검색 품질 · 승인 사례 수별 Hit@3 (무료)</figcaption><div id="curve-accuracy"></div></figure></div>
 <div id="curve-table"></div></section>
 <div id="workspace" class="workspace"><aside class="panel"><h2 id="list-heading">평가 대기</h2><label>목록 필터<select id="filter"><option value="">전체</option><option>실패</option><option>검토</option><option>오류</option></select></label>
 <div id="queue"></div><p id="queue-status" role="status">평가 목록을 불러오는 중입니다.</p>

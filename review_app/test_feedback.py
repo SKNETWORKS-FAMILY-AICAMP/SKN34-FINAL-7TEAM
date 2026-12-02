@@ -20,7 +20,7 @@ class FeedbackTest(unittest.TestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         path = Path(directory)/"test.sqlite3"
         self.enterContext(patch.object(store,"DB_PATH",path))
-        self.enterContext(patch.dict(os.environ,CAIFE_REVIEW_DB=str(path),OPENAI_API_KEY="test-key"))
+        self.enterContext(patch.dict(os.environ,CAIFE_REVIEW_DB=str(path),OPENAI_API_KEY="test-key",CAIFE_SIMILAR_REEVAL="0"))
         self.items=review.get_menus()["items"]
         self.rid=uuid4()
         self.spec=review.case_spec("quantity",self.items)
@@ -109,6 +109,29 @@ class FeedbackTest(unittest.TestCase):
                 con.execute("UPDATE kiosk_runs SET status='통과',detail=? WHERE id=?",(review.encode({"mismatch":[]}),str(self.rid)))
             batch=rag_curve.batches(1)
             self.assertEqual((batch["total"],batch["batches"][0]["passed"],batch["batches"][0]["state_match"]),(1,1,1))
+            self.assertIn("median_ms", batch["batches"][0])
+
+    def test_approval_picks_similar_pending_questions_for_reevaluation(self):
+        similar, other = uuid4(), uuid4()
+        with closing(review.db()) as con, con:
+            for rid, text in ((similar, "두 잔 담겼는데 한 잔만 해 주세요"), (other, "화장실 어디예요")):
+                con.execute("INSERT INTO kiosk_runs(id,kind,text,status,detail) VALUES (?,?,?,?,?)",
+                            (str(rid), "quantity", text, "검토", review.encode({**self.spec, "before": self.prepared["before"]})))
+        self.assertEqual(review.similar_pending(self.rid), [str(similar)])
+        with patch.object(review, "execute_case") as rerun:
+            review.reevaluate([str(similar)])
+        self.assertEqual(str(rerun.call_args.args[0].parent), str(similar))
+
+    def test_retrieval_curve_is_computed_once_and_served_from_cache(self):
+        import rag_curve
+        with patch.object(rag_curve, "retrieval", return_value={"table": [{"approved": 100, "hit_at_3": 0.8}]}) as compute:
+            first = rag_curve.retrieval_curve()
+            second = rag_curve.retrieval_curve()
+            self.assertEqual(compute.call_count, 1)
+            self.assertEqual(first["table"], second["table"])
+            rag_curve.recompute_retrieval()
+            self.assertEqual(compute.call_count, 2)
+        self.assertTrue(all(p.get("approved") is not None for p in rag_curve.points()))
 
     def test_supervisor_can_accept_an_ambiguous_but_correct_response_as_is(self):
         line=self.prepared["turn"]["state"]["cart"][0]["line_id"]
@@ -389,3 +412,20 @@ class FeedbackTest(unittest.TestCase):
                 review.submit_final(self.rid, review.FinalAnswer(feedback="다른 답"))
             self.assertEqual(stale.exception.status_code,409)
             self.assertEqual(interpreter.call_count,1)
+
+
+class CorrectionFailureReasonTests(unittest.TestCase):
+    def test_reason_names_validation_cause(self):
+        from fastapi import HTTPException
+
+        class OrderProviderError(Exception):
+            pass
+
+        try:
+            try:
+                raise OrderProviderError("invalid_menu")
+            except OrderProviderError as cause:
+                raise HTTPException(422, "검증 실패") from cause
+        except HTTPException as exc:
+            self.assertEqual(review.correction_failure(exc), "OrderProviderError: invalid_menu")
+        self.assertEqual(review.correction_failure(ValueError("의도 라벨 오류")), "ValueError: 의도 라벨 오류")

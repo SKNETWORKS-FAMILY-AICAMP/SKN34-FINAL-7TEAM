@@ -43,6 +43,22 @@ class MenuPreprocessingTests(unittest.TestCase):
                 if "디카페인" in categories:
                     self.assertIn("카페인이 아주 적게 들어", document["text"])
 
+    def test_non_coffee_drinks_have_no_base_shot_but_coffee_like_names_stay_unknown(self):
+        cases = (
+            ("토피넛라떼", "음료", ["음료"], 0),
+            ("딸기라떼", "음료", ["음료"], 0),
+            ("녹차프라페", "음료", ["스무디&프라페"], 0),
+            ("무카페인 오르조라떼", "음료", ["신상품"], 0),
+            ("커피프라페", "음료", ["스무디&프라페"], None),
+            ("코코넛 커피 스무디", "음료", ["스무디&프라페"], None),
+            ("디카페인 연유라떼", "음료", ["디카페인"], None),
+            ("치즈케이크", "푸드", ["디저트"], None),
+        )
+        for name, group, categories, expected in cases:
+            with self.subTest(menu=name):
+                item, _ = normalize_one({"id":"t","name":name,"group":group,"categories":categories,"description_raw":""})
+                self.assertEqual(item["menu_facts"]["base_shots"]["value"], expected)
+
     def test_shared_name_keeps_both_temperatures_and_iced_alias_is_specific(self):
         ice = {"id": "ice", "name": "아메리카노", "temperature": "ICE", "price": 2000}
         hot = {"id": "hot", "name": "아메리카노", "temperature": "HOT", "price": 2000}

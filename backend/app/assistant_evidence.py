@@ -54,7 +54,7 @@ class OrderEvidence:
         self.menus = {item["id"]: {**item, "menu_facts": menu_facts(item)} for item in menus if isinstance(item, dict)
                       and isinstance(item.get("id"), str) and isinstance(item.get("name"), str)}
         self.shot_policy = {shot["policy"]: shot["value"] for item in self.menus.values()
-                            if (shot := item.get("menu_facts", {}).get("base_shots", {})).get("policy")
+                            if (shot := item.get("menu_facts", {}).get("base_shots", {})).get("policy") in {"regular", "king"}
                             and shot.get("status") == "available"}
         self.aliases = {}
         for row in aliases:
@@ -227,7 +227,9 @@ def local_information_action(transcript, evidence, categories, state):
         shot_values = {(item["facts"].get("base_shots") or {}).get("value") for item in matches}
         names = {item["name"] for item in matches}
         if len(names) == 1 and len(shot_values) == 1 and None not in shot_values:
-            return {"type": "inform", "text": f"{names.pop()}는 기본 {shot_values.pop()}샷이에요.", "clear_info": True}
+            name, value = names.pop(), shot_values.pop()
+            text = f"{name}는 커피 메뉴가 아니라 기본 샷이 들어가지 않아요." if value == 0 else f"{name}는 기본 {value}샷이에요."
+            return {"type": "inform", "text": text, "clear_info": True}
     if evidence["match_count"] > 1:
         if state.get("rule_draft") or (state.get("pending") and state["pending"].get("purpose") != "info"):
             return {"type": "inform", "text": "정보가 궁금한 메뉴의 이름과 온도를 함께 말씀해 주세요."}
@@ -242,7 +244,8 @@ def local_information_action(transcript, evidence, categories, state):
                 replies.append(DECAF_GUIDANCE)
                 continue
             shot = facts.get("base_shots") or {}
-            replies.append(f'기본 샷은 {shot["value"]}개예요.' if shot.get("status") == "available"
+            replies.append("커피 메뉴가 아니라 기본 샷이 들어가지 않아요." if shot.get("status") == "available" and shot.get("value") == 0
+                           else f'기본 샷은 {shot["value"]}개예요.' if shot.get("status") == "available"
                            else "기본 샷 수는 등록된 자료에서 확인하기 어려워요.")
             continue
         if topic == "allergens":

@@ -78,3 +78,12 @@ class OrderRequestSettingsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_english_reply_fits_plan_limit():
+    from app.openai_order import OrderPlan
+    reply = ("The Mozzarella Basil Chicken Sandwich does not contain nuts according to its listed allergens "
+             "(egg, milk, soy, wheat, tomato, chicken). Cross-contact can't be ruled out, so please ask staff "
+             "if you have a severe nut allergy before you pay for your order today.")
+    assert len(reply) > 240
+    assert OrderPlan.model_validate({"actions": [], "customer_reply": reply}).customer_reply == reply

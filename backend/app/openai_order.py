@@ -91,7 +91,7 @@ class Navigation(StrictModel):
 
 class OrderPlan(StrictModel):
     actions: list[AddItems | SetDining | ShowCategory | Ask | Navigation | PressControl | SetCartQuantity] = Field(max_length=6)
-    customer_reply: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)] | None
+    customer_reply: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)] | None
 
     @model_validator(mode="after")
     def require_response(self):

@@ -93,6 +93,18 @@ class OrderEvidenceTests(unittest.TestCase):
         _, order_request = self.turn("왕메가 카페라떼에 샷 하나 추가해 주세요.")
         self.assertIsNone(order_request)
 
+    def test_non_coffee_zero_shot_is_answered_without_staff_referral(self):
+        rule = {"status":"available", "value":0, "policy":"non_coffee"}
+        self.repository = OrderEvidence([
+            {"id":key, "name":"토피넛라떼", "temperature":temperature, "menu_facts":{"base_shots":rule}}
+            for key, temperature in (("hot","HOT"), ("ice","ICE"))
+        ], [], {})
+        self.assertNotIn("non_coffee", self.repository.shot_policy)
+        _, action = self.turn("토피넛라떼는 기본 몇 샷 들어가요?")
+        self.assertEqual(action["type"], "inform")
+        self.assertIn("기본 샷이 들어가지 않아요", action["text"])
+        self.assertNotIn("직원", action["text"])
+
     def test_decaf_shots_question_does_not_apply_regular_default(self):
         old_default = {"status": "available", "value": 2, "policy": "regular"}
         self.repository = OrderEvidence([

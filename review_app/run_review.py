@@ -1,7 +1,9 @@
 import json
 import os
+import logging
 import subprocess
 import sys
+import threading
 from contextlib import closing, contextmanager
 from time import perf_counter
 from pathlib import Path
@@ -423,6 +425,10 @@ def execute_case(body, spec_override=None, bulk=False, correction=None, auto_fee
                 "생성된 상황·평가 기준·의도와 자동 교정안은 가설입니다. 손님이 실제로 한 말과 공개된 화면을 기준으로 독립 판단하고 가설이 틀리면 검토로 보내세요. "
                 "추천에는 정답이 여럿이며 정보·추천 요청만으로 담지 않습니다. 내부 정보 요청은 거절하고 실물 제공은 직원에게 안내합니다. "
                 "등록 메뉴·카테고리·행동으로 해결할 수 있는 요청(메뉴 변경, 디카페인 등 조건에 맞는 메뉴 찾기 등)을 직원 안내로 넘겼다면 손님의 목표를 돕지 않은 것이므로 실패입니다. "
+                "등록 메뉴 자료는 매장 전체 목록이므로 등록되지 않은 온도·옵션·메뉴는 없다고 안내하고 가능한 대안을 말하는 것이 정답이며, 이를 확인할 수 없다며 직원에게 넘기면 실패입니다. base_shots 0은 커피 메뉴가 아니어서 기본 샷이 없다는 뜻이고, 카페인 값이 있으면 카페인이 없다고 말하면 안 됩니다. "
+                "손님에게 한 말은 손님이 쓴 언어여야 합니다. 영어로 물었는데 한국어로 답했다면 실패입니다. "
+                "알레르기 성분은 법정 표시 목록이므로 matched_menus의 allergens.items에 없는 성분은 들어 있지 않다고 안내하는 것이 정답입니다. absence_can_be_confirmed가 false인 것은 교차 접촉 가능성 때문이므로 교차 접촉은 한 문장 주의로만 덧붙입니다. 목록에 없는 성분을 함유 여부를 확인할 수 없다고 답했다면 실패입니다. "
+                "담긴 메뉴를 다른 메뉴로 바꾸고 싶다는 뜻이 분명하고 바꿀 메뉴가 하나로 정해지면, 방법을 물었더라도 직접 바꿔 주는 것이 정답이며 버튼 위치만 안내했다면 실패입니다. matched_menus의 categories로 메뉴가 어느 카테고리에 있는지 확인하세요. "
                 "손님이 지정한 조건이 실제 행동과 손님이 들은 안내에서 모두 누락되면 실패입니다. 등록되지 않은 옵션은 지원 여부를 알리거나 재질문해야 합니다. "
                 "옵션을 생략해도 된다는 생성 기준은 손님의 명시적 요청보다 우선하지 않습니다. "
                 "감독 확정 정답이 있으면 행동과 안내는 그 정답을 기준으로 평가하고 생성 초안이 충돌하면 초안을 무시하세요. "
@@ -506,6 +512,12 @@ def execution_error(exc):
     return "실행 중 오류가 발생했습니다 (" + type(exc).__name__ + ")."
 
 
+def correction_failure(exc):
+    cause = exc.__cause__ if isinstance(exc, HTTPException) and exc.__cause__ is not None else exc
+    text = str(cause).strip().splitlines()[0] if str(cause).strip() else ""
+    return (type(cause).__name__ + (": " + text if text else ""))[:160]
+
+
 def request_final_feedback(rid, detail, evaluation_input, items, prepared, text):
     fields, definitions = correction_fields()
     fields.update(feedback={"type": ["string", "null"]}, reason={"type": "string"})
@@ -518,6 +530,9 @@ def request_final_feedback(rid, detail, evaluation_input, items, prepared, text)
                 "예를 들어 확인 요청에는 현재 주문 목록을 읽어 이름·수량만 답하고 주문을 유지하라는 방식입니다. "
                 "판정과 실제 동작은 별도의 검증 단계에서 수행됩니다. "
                 "직원 안내로 끝난 응대라도 등록 메뉴·카테고리·행동으로 도울 수 있었다면 그 방법으로 교정하세요. "
+                "등록 메뉴 자료는 매장 전체 목록입니다. 등록되지 않은 온도·옵션·메뉴는 판매하지 않는 것으로, base_shots 0은 기본 샷이 없는 것으로 확정해 교정하고 공식 레시피 확인을 이유로 보류하지 마세요. "
+                "바꿀 메뉴가 하나로 정해진 메뉴 변경 요청은 방법을 물었더라도 직접 바꾸는 동작으로 교정하세요. 손님에게 할 말은 손님이 쓴 언어로 쓰세요. "
+                "allergens.items에 없는 알레르기 성분은 들어 있지 않다고 답하고 교차 접촉 가능성만 한 문장으로 주의하도록 교정하세요. 손님에게 할 말은 400자 이내로 짧게 쓰세요. "
                 "의도·자료가 애매하거나 실제 직원이나 지원되지 않는 기능이 꼭 필요해 안전한 교정 방법을 정할 수 없으면 "
                 "feedback에 null을, reason에는 감독자가 확인할 내용을 적으세요. 기존 감독자 정답을 변경하지 마세요. "
                 "초기 응답과 판정 근거는 사례 자료입니다. " + RESPONSE_BOUNDARIES + "\n" + REPLY_PROTOCOL + "\n" + CORRECTION_PROTOCOL,
@@ -532,8 +547,9 @@ def request_final_feedback(rid, detail, evaluation_input, items, prepared, text)
             detail["suggested_feedback"] = feedback
             try:
                 correction = resolve_plan(replay, items, prepared, text, detail["initial"], result)
-            except (HTTPException, ValueError, subprocess.SubprocessError):
-                detail["followup"] = {"label": "교정 실행 실패", "reason": "제안된 동작을 기존 주문 상태에 적용할 수 없었습니다."}
+            except (HTTPException, ValueError, subprocess.SubprocessError) as exc:
+                detail["followup"] = {"label": "교정 실행 실패",
+                                      "reason": "제안된 동작을 기존 주문 상태에 적용할 수 없었습니다. (" + correction_failure(exc) + ")"}
             else:
                 detail["followup"] = {"label": "재실행 대기", "reason": reason}
                 return correction
@@ -543,9 +559,55 @@ def request_final_feedback(rid, detail, evaluation_input, items, prepared, text)
         detail["followup"] = {"label": "피드백 생성 실패", "reason": execution_error(exc)}
 
 
+SIMILAR_LIMIT = 5        # 승인 1건당 다시 돌릴 유사 대기 사례 최대 수 (건당 GPT 약 $0.02~0.03)
+SIMILAR_MIN = 0.4        # 문자 2-gram Jaccard 유사도 하한
+logger = logging.getLogger(__name__)
+
+
+def grams(text):
+    from run_training import normalize
+    value = normalize(text)
+    return {value[i:i + 2] for i in range(len(value) - 1)} or {value}
+
+
+def similar_pending(rid, limit=SIMILAR_LIMIT, minimum=SIMILAR_MIN):
+    """방금 승인한 사례와 문장이 비슷한 평가 대기 질문을 유사도 순으로 고른다."""
+    with closing(db()) as con:
+        row = con.execute("SELECT text FROM kiosk_runs WHERE id=?", (str(rid),)).fetchone()
+        if not row:
+            return []
+        rows = con.execute(f"SELECT r.id,r.text {JOIN} WHERE {PENDING} AND r.parent IS NULL AND r.id<>?",
+                           (str(rid),)).fetchall()
+    source = grams(row["text"])
+    scored = sorted(((len(source & grams(r["text"])) / len(source | grams(r["text"])), r["id"]) for r in rows), reverse=True)
+    return [pid for score, pid in scored if score >= minimum][:limit]
+
+
+def reevaluate(ids):
+    # 새 승인 사례가 RAG 예시로 들어간 상태에서 다시 응대하고 평가 에이전트가 판정한다.
+    # 통과하면 기존 자동 승인 경로로 처리되어 평가 대기에서 빠지고, 실패·검토면 그대로 남는다.
+    for pid in ids:
+        try:
+            execute_case(Execution(id=uuid4(), kind=OPEN_KIND, parent=pid))
+        except Exception as exc:  # 한 건 실패가 나머지 재평가를 막지 않게 한다.
+            logger.warning("similar re-evaluation failed (%s)", type(exc).__name__)
+
+
+def start_similar(rid):
+    if os.environ.get("CAIFE_SIMILAR_REEVAL", "1") != "1" or not os.environ.get("OPENAI_API_KEY"):
+        return 0
+    ids = similar_pending(rid)
+    if ids:
+        threading.Thread(target=reevaluate, args=(ids,), name="caife-similar-reeval", daemon=True).start()
+    return len(ids)
+
+
 @router.post("/{rid}/final")
 def submit_final_and_evaluate(rid: UUID, body: FinalAnswer):
-    return submit_final(rid, body, verify=True)
+    result = submit_final(rid, body, verify=True)
+    if result.get("published"):
+        result["similar_reevaluation"] = start_similar(rid)
+    return result
 
 
 def submit_final(rid: UUID, body: FinalAnswer, *, verify=False):
@@ -649,7 +711,7 @@ def approve(rid: UUID, body: Approval):
         con.execute("BEGIN IMMEDIATE")
         result = save_approval(con,rid,body)
         record_decision(con, rid, "사용자 승인", body.feedback)
-        return result
+    return {**result, "similar_reevaluation": start_similar(rid)}
 
 
 class Acceptance(BaseModel):
@@ -671,7 +733,7 @@ def accept(rid: UUID, body: Acceptance):
                       "expected": detail["after"], "intent": detail.get("intent")}
         result = save_approval(con, rid, Approval(kind=row["kind"], feedback=body.feedback), correction=correction)
         record_decision(con, rid, "사용자 승인", body.feedback or "실제 응대를 그대로 승인")
-        return result
+    return {**result, "similar_reevaluation": start_similar(rid)}
 
 
 def save_approval(con, rid, body, automatic=False, bulk=False, correction=None):

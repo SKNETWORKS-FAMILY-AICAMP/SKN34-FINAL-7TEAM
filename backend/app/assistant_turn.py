@@ -181,7 +181,7 @@ def public_context(repository, evidence, catalog, transcript_history, state):
         current = menu_index[menu_id]
         facts = repository.menus.get(menu_id, {}).get("menu_facts", {})
         row = {"menu_id": menu_id, "name": current["name"], "temperature": current.get("temperature"),
-               "description": current.get("description_raw"), "price_krw": current.get("price")}
+               "categories": current.get("categories", []), "description": current.get("description_raw"), "price_krw": current.get("price")}
         shots = facts.get("base_shots") or {}
         if facts.get("is_decaf"):
             row["is_decaf"] = True

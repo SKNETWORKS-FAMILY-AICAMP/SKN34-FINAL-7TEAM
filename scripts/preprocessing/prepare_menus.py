@@ -139,6 +139,9 @@ def is_decaf(raw):
     return "디카페인" in (raw.get("name") or "") or "디카페인" in (raw.get("categories") or [])
 
 
+COFFEE_NAME = re.compile(r"커피|에스프레소|아메리카노|리카노|카페(?!인)|모카|마끼아또|콜드브루|샷|아포가토")
+
+
 def base_shots(raw, description):
     name = re.sub(r"\s+", "", raw.get("name") or "")
     if re.search(r"왕(?:할)?메가", name):
@@ -151,6 +154,9 @@ def base_shots(raw, description):
         return {"status": "available", "value": int(stated[1]), "source": "수집 메뉴 설명"}
     if "커피" in (raw.get("categories") or []) and not is_decaf(raw) and "콜드브루" not in name:
         return {"status": "available", "value": 2, "source": "CAIFE 매장 기준", "policy": "regular"}
+    if raw.get("group") == "음료" and not is_decaf(raw) and not set(raw.get("categories") or []) & {"커피", "디카페인"} \
+            and not COFFEE_NAME.search(name):
+        return {"status": "available", "value": 0, "source": "CAIFE 매장 기준", "policy": "non_coffee"}
     return {"status": "unavailable", "value": None}
 
 

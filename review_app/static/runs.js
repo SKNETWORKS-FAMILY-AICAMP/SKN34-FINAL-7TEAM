@@ -153,9 +153,9 @@ function showDetail() {
     form.onsubmit=e=>{e.preventDefault();task(async()=>{
       if(e.submitter===accept){
         const typed=comment.value.trim()===initialComment.trim()?'':comment.value.trim();
-        await api('/api/runs/'+r.id+'/accept',{feedback:typed});
+        const accepted=await api('/api/runs/'+r.id+'/accept',{feedback:typed});
         drafts.delete(r.id);switchView('평가 기록',false);selected=r.id;
-        return '실제 응대를 정답으로 승인했습니다. 다음 유사 주문에서 참고합니다.';
+        return '실제 응대를 정답으로 승인했습니다.'+similarNote(accepted);
       }
       const recordOnly=e.submitter===note||!canTrain;
       const path=recordOnly?'/review-note':'/final';
@@ -167,7 +167,7 @@ function showDetail() {
       if(!saved.published) return '수정안 재평가 결과 · '+result.status+' · 승인 사례에 반영되지 않았습니다.';
       switchView('평가 기록',false);
       selected=r.id;
-      return result?'재평가를 통과해 최종 정답을 저장했습니다.':'이미 저장된 최종 정답입니다.';
+      return (result?'재평가를 통과해 최종 정답을 저장했습니다.':'이미 저장된 최종 정답입니다.')+similarNote(saved);
     });};
     if(needsReview(r)){
       supervisor.append(form);
@@ -327,6 +327,7 @@ el('compare').onsubmit=e=>{
     finally{clearInterval(progress);}
   },'전후 비교를 저장했습니다.');
 };
+function similarNote(r){return r?.similar_reevaluation?' 비슷한 평가 대기 질문 '+r.similar_reevaluation+'건을 새 정답으로 다시 평가합니다. 통과하면 대기에서 빠집니다.':'';}
 async function task(fn,success){
  if(busy)return;busy=true;document.querySelector('main').setAttribute('inert','');el('notice').textContent='처리 중입니다…';
  try{const message=await fn();await refresh();el('notice').textContent=success??message;}
@@ -407,29 +408,6 @@ let retrievalCache=null;
 async function loadCurve(recompute=false){
   try{
     const c=await api('/api/curve');
-    if(recompute||!retrievalCache)retrievalCache=await api('/api/curve/retrieval').catch(e=>({error:e.message}));
-    const done=c.points.filter(p=>p.status==='완료'&&p.summary?.completed);
-    el('curve-status').textContent='현재 승인 사례 '+c.approved+'건 · 다음 자동 평가 '+c.next+'건'+(c.running?' · '+c.running:'')+(c.error?' · '+c.error:'')+(retrievalCache?.error?' · 검색 품질: '+retrievalCache.error:'');
-    el('curve-now').disabled=el('curve-backfill').disabled=Boolean(c.running);
-    const rate=(p,k)=>[p.approved,(p.summary[k]??0)/p.summary.completed];
-    const table=retrievalCache?.table??[];
-    lineChart(el('curve-accuracy'),[
-      {name:'검색 Hit@3 (벡터+문자)',color:SERIES.hit,points:table.filter(r=>r.retrieval==='벡터+문자').map(r=>[r.approved,r.hit_at_3])},
-      {name:'검색 Hit@3 (문자만)',color:SERIES.lexical,dash:'5 4',points:table.filter(r=>r.retrieval==='문자만').map(r=>[r.approved,r.hit_at_3])},
-      {name:'GPT 상태 일치율',color:SERIES.state,points:done.map(p=>rate(p,'state_match'))},
-      {name:'GPT 판정 통과율',color:SERIES.judge,dash:'2 3',points:done.map(p=>rate(p,'passed'))},
-    ],{max:1,unit:'%'});
-    lineChart(el('curve-speed'),[
-      {name:'중앙값',color:SERIES.median,points:done.filter(p=>p.summary.median_ms!=null).map(p=>[p.approved,p.summary.median_ms/1000])},
-      {name:'p95',color:SERIES.p95,dash:'5 4',points:done.filter(p=>p.summary.p95_ms!=null).map(p=>[p.approved,p.summary.p95_ms/1000])},
-    ],{unit:'s'});
-    const t=node('table','');t.className='comparison-table';
-    const h=t.createTHead().insertRow();for(const v of ['승인 사례','방식','상태 일치','판정 통과','중앙값','p95','비용'])h.append(node('th',v));
-    const kinds={auto:'자동 100건',manual:'수동',backfill:'곡선 재현'};
-    for(const p of c.points){const r=t.createTBody().insertRow(),s=p.summary??{};
-      for(const v of [p.approved+'건',kinds[p.kind]??p.kind,p.status==='완료'?s.state_match+'/'+s.completed:p.status,p.status==='완료'?s.passed+'/'+s.completed:'—',
-        s.median_ms!=null?(s.median_ms/1000).toFixed(2)+'초':'—',s.p95_ms!=null?(s.p95_ms/1000).toFixed(2)+'초':'—',s.completed?cost([s]):'—'])r.append(node('td',v));}
-    el('curve-table').replaceChildren(t);
     const b=await api('/api/curve/batches').catch(()=>null);
     if(b){
       lineChart(el('curve-batches'),[
@@ -437,8 +415,29 @@ async function loadCurve(recompute=false){
         {name:'기대 상태 일치율',color:SERIES.state,dash:'5 4',points:b.batches.map(x=>[x.end,x.state_match])},
       ],{max:1,unit:'%',xLabel:'평가한 질문 수 (건)'});
       const last=b.batches.slice(-2);
+      lineChart(el('curve-speed'),[
+        {name:'행동 에이전트 중앙값',color:SERIES.median,points:b.batches.filter(x=>x.median_ms!=null).map(x=>[x.end,x.median_ms/1000])},
+        {name:'p95',color:SERIES.p95,dash:'5 4',points:b.batches.filter(x=>x.p95_ms!=null).map(x=>[x.end,x.p95_ms/1000])},
+      ],{unit:'s',xLabel:'평가한 질문 수 (건)'});
       el('curve-batches-note').textContent='처음 평가한 질문 '+b.total+'건'+(last.length===2?' · 최근 두 묶음 통과율 변화 '+((last[1].passed-last[0].passed)*100).toFixed(1)+'%p':'')+' · 재시도는 제외';
     }
+    if(recompute||!retrievalCache)retrievalCache=await (recompute?api('/api/curve/retrieval',{}):api('/api/curve/retrieval')).catch(e=>({error:e.message}));
+    const done=c.points.filter(p=>p.status==='완료'&&p.summary?.completed);
+    el('curve-status').textContent='현재 승인 사례 '+c.approved+'건 · 정확도·속도는 자동 실행의 랜덤 질문 100건마다 갱신'+(c.running?' · '+c.running:'')+(c.error?' · '+c.error:'')+(retrievalCache?.error?' · 검색 품질: '+retrievalCache.error:retrievalCache?.computed_at?' · 검색 품질은 승인 '+retrievalCache.approved_at_compute+'건 시점 저장값':'');
+    el('curve-now').disabled=el('curve-backfill').disabled=Boolean(c.running);
+    const rate=(p,k)=>[p.approved,(p.summary[k]??0)/p.summary.completed];
+    const table=retrievalCache?.table??[];
+    lineChart(el('curve-accuracy'),[
+      {name:'검색 Hit@3 (벡터+문자)',color:SERIES.hit,points:table.filter(r=>r.retrieval==='벡터+문자').map(r=>[r.approved,r.hit_at_3])},
+      {name:'검색 Hit@3 (문자만)',color:SERIES.lexical,dash:'5 4',points:table.filter(r=>r.retrieval==='문자만').map(r=>[r.approved,r.hit_at_3])},
+    ],{max:1,unit:'%'});
+    const t=node('table','');t.className='comparison-table';
+    const h=t.createTHead().insertRow();for(const v of ['승인 사례','방식','상태 일치','판정 통과','중앙값','p95','비용'])h.append(node('th',v));
+    const kinds={auto:'자동 100건',manual:'수동',backfill:'곡선 재현'};
+    for(const p of c.points){const r=t.createTBody().insertRow(),s=p.summary??{};
+      for(const v of [p.approved+'건',kinds[p.kind]??p.kind,p.status==='완료'?s.state_match+'/'+s.completed:p.status,p.status==='완료'?s.passed+'/'+s.completed:'—',
+        s.median_ms!=null?(s.median_ms/1000).toFixed(2)+'초':'—',s.p95_ms!=null?(s.p95_ms/1000).toFixed(2)+'초':'—',s.completed?cost([s]):'—'])r.append(node('td',v));}
+    el('curve-table').replaceChildren(t);
     if(c.running&&!el('curve-panel').hidden)setTimeout(()=>loadCurve(),5000);
   }catch(e){el('curve-status').textContent=e.message;}
 }

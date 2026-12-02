@@ -34,9 +34,27 @@ def examples():
 
 def points():
     with closing(review.db()) as con:
-        rows = con.execute("SELECT report FROM paired_evaluations WHERE id LIKE 'curve:%'").fetchall()
+        rows = con.execute("SELECT report FROM paired_evaluations WHERE id LIKE 'curve:%' AND id<>?", (RETRIEVAL_ID,)).fetchall()
     reports = [json.loads(r[0]) for r in rows]
     return sorted(reports, key=lambda r: (r["approved"], r.get("kind") != "auto"))
+
+
+RETRIEVAL_ID = "curve:retrieval"  # 검색 품질 계산 결과 캐시 (paired_evaluations 재사용, 비교 목록에서는 curve:%로 제외됨)
+
+
+def cached_retrieval():
+    with closing(review.db()) as con:
+        row = con.execute("SELECT report FROM paired_evaluations WHERE id=?", (RETRIEVAL_ID,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def store_retrieval(result):
+    from datetime import datetime, timezone
+    result = {**result, "approved_at_compute": len(examples()), "computed_at": datetime.now(timezone.utc).isoformat()}
+    with closing(review.db()) as con, con:
+        con.execute("INSERT INTO paired_evaluations(id,report) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET report=excluded.report",
+                    (RETRIEVAL_ID, review.encode(result)))
+    return result
 
 
 def retrieval():
@@ -105,8 +123,11 @@ def due():
     return milestone if milestone not in recorded else None
 
 
+AUTO_FIXED = os.environ.get("CAIFE_CURVE_FIXED_AUTO") == "1"  # 고정 7문항 자동 평가는 기본 끔 (랜덤 생성 묶음 곡선으로 대체)
+
+
 def watch(stop):
-    while not stop.wait(CHECK_SECONDS):
+    while AUTO_FIXED and not stop.wait(CHECK_SECONDS):
         try:
             milestone = due()
             if milestone:
@@ -136,15 +157,19 @@ def batches(size=STEP):
     """자동·수동으로 처음 평가한 질문을 순서대로 size건씩 묶어 첫 판정 통과율과 기대 상태 일치율을 계산한다.
     재시도(교정 재실행)는 제외한다. 묶음이 뒤로 갈수록 더 많은 승인 사례를 참고한 상태에서 처리된 질문이다."""
     with closing(review.db()) as con:
-        rows = con.execute("""SELECT status, json_extract(detail,'$.mismatch') AS mismatch FROM kiosk_runs
+        rows = con.execute("""SELECT status, json_extract(detail,'$.mismatch') AS mismatch,
+            json_extract(detail,'$.timings_ms.action') AS action_ms FROM kiosk_runs
             WHERE parent IS NULL AND json_extract(detail,'$.trial_kind') IS NULL
             AND status IN ('통과','실패','검토','오류') ORDER BY rowid""").fetchall()
     result = []
     for start in range(0, len(rows) - size + 1, size):
         chunk = rows[start:start + size]
         matched = sum(r["status"] != "오류" and (r["mismatch"] in (None, "", "[]")) for r in chunk)
+        times = sorted(r["action_ms"] for r in chunk if isinstance(r["action_ms"], (int, float)))
         result.append({"end": start + size, "passed": sum(r["status"] == "통과" for r in chunk) / size,
-                       "state_match": matched / size, "errors": sum(r["status"] == "오류" for r in chunk)})
+                       "state_match": matched / size, "errors": sum(r["status"] == "오류" for r in chunk),
+                       "median_ms": times[len(times) // 2] if times else None,
+                       "p95_ms": times[min(len(times) - 1, int(len(times) * 0.95))] if times else None})
     return {"size": size, "total": len(rows), "batches": result}
 
 
@@ -155,10 +180,19 @@ def batch_curve():
 
 @router.get("/retrieval")
 def retrieval_curve():
+    # 저장된 결과를 바로 돌려준다. 처음 한 번만 계산해 저장한다.
+    cached = cached_retrieval()
+    if cached is not None:
+        return cached
+    return recompute_retrieval()
+
+
+@router.post("/retrieval")
+def recompute_retrieval():
     result = retrieval()
     if result is None:
         raise HTTPException(503, "검색 색인 서비스에 연결하지 못했습니다.")
-    return result
+    return store_retrieval(result)
 
 
 @router.post("")
