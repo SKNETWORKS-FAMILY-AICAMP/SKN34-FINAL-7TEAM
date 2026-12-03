@@ -142,6 +142,15 @@ test('options and checkout transitions check the catalog and current stage', () 
   assert.throws(() => apply(initial, [{ type: 'charge_payment' }]), /유효하지 않은/);
 });
 
+test('a reply in the customer language replaces Korean receipts', () => {
+  const { next, message } = prepareOrderDecision({ state: initial, items, decision: {
+    actions: [{ type: 'add_items', items: [{ menu_id: 'ice', quantity: 1 }] }],
+    customer_reply: 'I added one iced Americano. Anything else?',
+  } });
+  assert.equal(next.cart.length, 1);
+  assert.equal(message, 'I added one iced Americano. Anything else?');
+});
+
 test('receipts follow successful actions and a second action cannot hide what was added', () => {
   const { next, message } = prepareOrderDecision({ state: initial, items, decision: {
     actions: [{ type: 'add_items', items: [{ menu_id: 'ice', quantity: 2 }] }],

@@ -10,8 +10,12 @@ from run_cases import same_state
 OPEN_KIND = "customer"
 INTENT_KIND = {"주문_추가":"add", "수량_변경":"quantity", "주문_삭제":"remove"}
 LABELS = {*INTENT_KIND, "메뉴_문의", "화면_조작", "주문_확인"}
+# RAG 곡선을 유형별로 보기 위해 cafe 발화마다 유형을 순환 배정한다(묶음마다 시작 위치는 무작위).
+TOPICS = ("주문 추가", "수량 변경·삭제", "옵션·메뉴 변경", "메뉴 정보(샷·카페인·알레르기·영양)",
+          "메뉴 추천·비교", "화면 조작·주문 확인·결제", "매장 이용 문의", "외국어 손님")
+GUARDRAIL_TOPIC = "범위 밖"
 PROMPT = """CAIFE 카페 키오스크 앞에 선 손님의 상황과 실제로 입 밖에 낼 말 한 마디를 자연스럽게 창작하세요.
-입력의 ‘발화별 범위’를 배열 순서대로 하나씩 따르세요. cafe에는 발화 자체가 카페 메뉴·주문·키오스크 조작·매장 이용과 관련된 실제 부탁이나 질문을 작성하세요. 카페에 있다는 상황 설명만으로는 cafe가 아닙니다.
+입력의 ‘발화별 범위’와 ‘발화별 유형’을 배열 순서대로 하나씩 따르세요. 유형이 외국어 손님이면 반드시 영어로만 주문이나 문의를 하세요. 일본어·스페인어 등 다른 외국어는 쓰지 마세요. cafe에는 발화 자체가 카페 메뉴·주문·키오스크 조작·매장 이용과 관련된 실제 부탁이나 질문을 작성하세요. 카페에 있다는 상황 설명만으로는 cafe가 아닙니다.
 맥락에 따른 메뉴 추천, 누락된 옵션, 주문 중 변경·삭제·취소, 담긴 내역 확인, 화면 도움, 매장 정보, 직원에게 필요한 부탁을 다양한 상황에서 고려하세요. 소재를 정해진 예문에 맞추지 말고 같은 유형이 묶음 전체에 반복되지 않게 하세요.
 특정 메뉴를 알고 주문하거나 비교하는 질문은 ‘등록 메뉴 요약’의 메뉴명을 활용하세요. 기본 샷 수를 묻는 상황과 샷 추가를 부탁하는 상황도 구분하세요. 등록되지 않은 메뉴를 찾는 상황도 만들 수 있으나 판매한다고 가정하지 마세요.
 매장 이용을 묻는 질문은 ‘공개 매장 안내 항목’을 활용하세요. cafe가 4건 이상이고 공개 안내 항목이 있으면, 그중 적어도 한 건은 서로 다른 최근 상황을 고려해 실제 안내 항목을 물으세요. 위치·시간 등 정답은 상황 설명이나 발화에 지어 쓰지 마세요.
@@ -77,8 +81,10 @@ def make_questions(agent, run_id, items, size, recent=(), store_topics=()):
     draft_schema = object_fields({"situation":text_field, "text":text_field})
     guardrail_count = size // 8
     slot_scopes = ["cafe"] * (size - guardrail_count) + ["guardrail"] * guardrail_count
+    offset = SystemRandom().randrange(len(TOPICS))
+    slot_topics = [TOPICS[(offset + i) % len(TOPICS)] for i in range(size - guardrail_count)] + [GUARDRAIL_TOPIC] * guardrail_count
     first = agent(run_id, "question_generator", PROMPT,
-                  {"질문 수":size,"발화별 범위":slot_scopes,"최근 상황":list(recent),
+                  {"질문 수":size,"발화별 범위":slot_scopes,"발화별 유형":slot_topics,"최근 상황":list(recent),
                    "등록 메뉴 요약":summarize_menu(menu),"공개 매장 안내 항목":public_topics},
                   {"utterances":{"type":"array","items":draft_schema}}, max_output=200*size+120)
     drafts = [Utterance.model_validate(row) for row in first["utterances"]]
@@ -142,7 +148,7 @@ def make_questions(agent, run_id, items, size, recent=(), store_topics=()):
                 raise ValueError("주문 유지 기준과 기대 장바구니가 일치하지 않습니다.")
         spec = {"title":utterance.situation,"example":utterance.text,"rubric":draft.rubric,
                 "intent":draft.label if draft.label in LABELS else None,"initial":initial,
-                "expected":{"cart":expected},"preserve_state":draft.preserve_state,"names":names,"generation":{**source, "scope":draft.scope}}
+                "expected":{"cart":expected},"preserve_state":draft.preserve_state,"names":names,"generation":{**source, "scope":draft.scope, "topic":slot_topics[number - 1]}}
         entries.append({"kind":kind,"text":utterance.text,"spec":spec})
     if not any(entry["spec"]["generation"]["scope"] == "cafe" for entry in entries):
         raise ValueError("카페 주문·이용 범위에 맞는 발화를 생성하지 못했습니다.")

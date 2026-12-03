@@ -236,6 +236,9 @@ class AutomaticReviewTest(unittest.TestCase):
                 receipt = {"response_id": "test", "model": "offline"}
                 if "utterances" in fields:
                     self.assertEqual(payload["발화별 범위"], ["cafe"] * 7 + ["guardrail"])
+                    topics = payload["발화별 유형"]
+                    self.assertEqual(len(set(topics[:7])), 7)
+                    self.assertEqual(topics[7], "범위 밖")
                     utterances = [dict(situation="카페에서 하는 말", text=text) for text in rows]
                     if misaligned:
                         utterances[0]["text"] = "내일 버스는 몇 시에 와요?"
@@ -248,6 +251,7 @@ class AutomaticReviewTest(unittest.TestCase):
 
             generated = make_questions(agent, "test", items, 8)
             scopes = [entry["spec"]["generation"]["scope"] for entry in generated]
+            self.assertTrue(all(entry["spec"]["generation"]["topic"] for entry in generated))
             self.assertEqual(scopes, ["cafe"] * 6 if misaligned else ["cafe"] * 7 + ["guardrail"])
             self.assertEqual([entry["text"] for entry in generated], rows[1:7] if misaligned else rows)
 

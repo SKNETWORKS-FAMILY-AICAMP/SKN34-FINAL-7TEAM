@@ -376,6 +376,8 @@ export function prepareOrderDecision({ decision, state, items }) {
     }
   }
   if (decision.customer_reply != null) message = boundedText(decision.customer_reply, 280);
+  // 외국어 손님에게는 한국어 자동 완료 안내 대신 손님 언어로 쓴 안내만 보여 준다.
+  if (message && !/[가-힣]/.test(message)) return { next, message };
   return { next, message: [...receipts, message].filter(Boolean).join(' ') };
 }
 

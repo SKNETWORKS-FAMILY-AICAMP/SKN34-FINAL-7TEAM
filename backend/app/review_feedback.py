@@ -18,12 +18,14 @@ from .vector_client import embedding_text, feedback_scores
 # 임베딩 모델이 일부 짧은 문장을 거의 모든 질문과 가깝다고 계산하는 허브 현상을 줄이기 위함이다.
 # DENSE_MIN_LEXICAL이 None이면 깎지 않고, UNSUPPORTED_DENSE_WEIGHT가 0이면 완전히 버린다.
 DENSE_MIN_LEXICAL = 0.05
+SUPERSEDE_MIN = 0.25  # 감독 정답과 문자 2-gram 유사도가 이 이상인 자동 승인 사례는 예시에서 제외
 UNSUPPORTED_DENSE_WEIGHT = 0  # 2026-12-02 비교: 0.5→적중률 86.3%지만 허브 잔존, 0→85.3%이고 허브 제거
 
 _snapshot = ContextVar("feedback_snapshot", default=None)
 _trace = ContextVar("feedback_trace", default=None)
 _trial = ContextVar("feedback_trial", default=None)
 _top_k = ContextVar("feedback_top_k", default=3)
+_dense = ContextVar("feedback_dense", default=False)  # 사례 일부만 넣을 때도 실제 서비스처럼 벡터 유사도를 쓸지 (RAG 곡선 시험지)
 
 
 def normalized(text):
@@ -59,8 +61,9 @@ def approved_from(con, tables):
 
 
 @contextmanager
-def feedback_scope(examples=None, trial=None, top_k=None):
+def feedback_scope(examples=None, trial=None, top_k=None, dense=False):
     ids = []
+    dense_token = _dense.set(dense)
     top_token = _top_k.set(top_k or _top_k.get())
     trial_token = _trial.set(trial)
     token = _snapshot.set(examples)
@@ -72,6 +75,7 @@ def feedback_scope(examples=None, trial=None, top_k=None):
         _snapshot.reset(token)
         _trial.reset(trial_token)
         _top_k.reset(top_token)
+        _dense.reset(dense_token)
 
 
 def trial_feedback():
@@ -110,6 +114,11 @@ def select_examples(text, state, history):
             semantic = feedback_scores(text, rows)
         except (OSError, ValueError, KeyError, TypeError):
             logging.getLogger(__name__).debug("Dense search unavailable; using lexical matching")
+    elif _dense.get():
+        try:
+            semantic = feedback_scores(text, rows)
+        except (OSError, ValueError, KeyError, TypeError):
+            logging.getLogger(__name__).debug("Dense search unavailable; using lexical matching")
     query = normalized(text)
     query_grams = grams(text)
     cues = {i for i, expr in enumerate(CUES) if re.search(expr, query)}
@@ -134,7 +143,16 @@ def select_examples(text, state, history):
             score += .1 * (before.get("phase") == state["phase"])
         score += .1 * len(context & features) / max(1,len(context | features))
         ranked.append((score, row.get("authority") == "human", row))
-    selected = [row for _, _, row in sorted(ranked, key=lambda hit: (hit[0], hit[1]), reverse=True)[:_top_k.get()]]
+    ordered = [row for _, _, row in sorted(ranked, key=lambda hit: (hit[0], hit[1]), reverse=True)]
+    # 감독자 정답이 있으면 그와 비슷한 자동 승인 사례는 예시에서 뺀다(상충하는 옛 응대가 함께 뽑히지 않게).
+    humans = [(grams(row["text"]), row.get("intent")) for row in ordered if row.get("authority") == "human"]
+    def superseded(row):
+        if row.get("authority") == "human" or not humans:
+            return False
+        features = grams(row["text"])
+        return any(len(features & g) / max(1, len(features | g)) >= SUPERSEDE_MIN
+                   and (not intent or not row.get("intent") or intent == row.get("intent")) for g, intent in humans)
+    selected = [row for row in ordered if not superseded(row)][:_top_k.get()]
     if _trace.get() is not None:
         _trace.get().extend(row["id"] for row in selected)
     return [{k:(v[:600] if isinstance(v,str) else v) for k,v in row.items() if k != "id"}

@@ -87,3 +87,16 @@ def test_english_reply_fits_plan_limit():
              "if you have a severe nut allergy before you pay for your order today.")
     assert len(reply) > 240
     assert OrderPlan.model_validate({"actions": [], "customer_reply": reply}).customer_reply == reply
+
+
+def test_human_answer_supersedes_similar_auto_examples():
+    state = {"cart": [], "phase": "menu"}
+    rows = [
+        {"id": "auto", "text": "옆 건물 관리실에 전화해 줄 수 있어요?", "intent": None, "reply": "관리실에 직접 연락해 주세요."},
+        {"id": "human", "text": "옆 건물 관리실에 전화 좀 해 줄래요?", "authority": "human", "reply": "카페 주문과 매장 이용만 도와드릴 수 있어요."},
+        {"id": "other", "text": "아이스 아메리카노 두 잔이요", "intent": "주문_추가"},
+    ]
+    with patch.object(review_feedback, "feedback_scores", return_value={}), \
+            review_feedback.feedback_scope(examples=rows) as used:
+        review_feedback.select_examples("옆 건물 관리실에 전화해 주실 수 있나요?", state, [])
+    assert "human" in used and "auto" not in used
