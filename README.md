@@ -1,35 +1,94 @@
-# CAIFE
+# ☕ CAIFE
 
-**고령층과 디지털 취약계층을 위한 AI 음성 주문 카페 키오스크**
+**고령층·디지털 취약계층을 위한 AI 음성 주문 카페 키오스크**
 
-작은 글씨와 복잡한 화면 때문에 키오스크 앞에서 망설이는 손님이 "아아 두 잔 주세요"처럼 평소 말투로 주문할 수 있도록 돕는 웹 키오스크입니다. 음성과 큰 버튼 화면이 같은 주문 상태를 공유하고, GPT가 발화를 해석해 메뉴 담기·옵션 선택·수량 변경 같은 화면 동작을 대신 수행합니다. 운영자는 별도의 리뷰 화면에서 멀티에이전트 자동 평가 결과를 확인하고, 검증된 응대 사례는 RAG로 다음 주문에 바로 반영됩니다.
-
-> SK네트웍스 Family AI 캠프 34기 최종 프로젝트 7팀 · [팀 제출 저장소](https://github.com/SKNETWORKS-FAMILY-AICAMP/SKN34-FINAL-7TEAM)
+> "아아 두 잔이요." 한마디면 주문이 끝나는 키오스크
 
 | 구분 | 주소 |
 | --- | --- |
-| 키오스크 데모 | `<배포 URL>` (브라우저 로그인 사용자 `demo`) |
-| 운영자 리뷰 | AWS Session Manager 포트 포워딩으로 접속 (공개 주소 없음) |
+| 키오스크 데모 | `<배포 URL>` |
+| 운영자 리뷰 | 서버 내부 전용 (AWS Session Manager 포트 포워딩) |
 
-## 주요 기능
+## 1. 개발자 소개
 
-| 구분 | 내용 |
+<table>
+  <tr>
+    <td align="center">
+      <img src="https://github.com/Genus-Jae.png" alt="송승재 GitHub 프로필" width="100" height="100"/><br>
+      <b>송승재</b><br>
+      <a href="https://github.com/Genus-Jae">
+        <img src="https://img.shields.io/badge/GitHub-Genus--Jae-181717?style=flat&logo=github"/>
+      </a>
+    </td>
+    <td>
+      1인 프로젝트<br>
+      기획 · 데이터 수집/전처리 · ML · LLM 연동 · RAG · 멀티에이전트 평가 · 프론트엔드 · 백엔드 · AWS 배포
+    </td>
+  </tr>
+</table>
+
+## 2. 프로젝트 개요
+
+### 📢 프로젝트 소개
+
+CAIFE는 작은 글씨와 복잡한 메뉴 단계 때문에 키오스크 앞에서 망설이는 손님이 평소 말투 그대로 주문할 수 있도록 돕는 웹 키오스크입니다. 손님이 "아아 두 잔이요", "아까 그거 하나 빼 주세요"처럼 말하면 GPT가 현재 화면과 장바구니를 함께 보고 메뉴 담기, 옵션 선택, 수량 변경 같은 화면 동작을 대신 수행합니다. 음성과 큰 버튼은 같은 주문 상태를 공유하므로, 말로 하다가 손으로 눌러도 주문이 자연스럽게 이어집니다.
+
+운영자는 별도의 리뷰 화면에서 AI 에이전트들이 스스로 만든 질문과 응대 결과를 평가하고, 사람이 고친 정답은 RAG를 통해 다음 주문부터 바로 반영됩니다.
+
+### 🎯 기획 의도
+
+- **배운 것을 한 서비스로 다시 써 보기**: 부트캠프에서 배운 데이터 수집·전처리, ML 분류, LLM 연동, 벡터DB와 RAG, 멀티에이전트, Docker와 AWS 배포를 하나의 서비스 안에서 처음부터 끝까지 직접 연결해 보는 복습 프로젝트로 기획했습니다.
+- **기술이 필요한 사람에게 닿는 서비스**: 그 기술을 디지털 취약계층의 키오스크 주문 장벽을 낮추는 데 쓰고자 했습니다.
+
+### 해결할 문제와 목표
+
+| 해결할 문제 | 프로젝트 목표 |
 | --- | --- |
-| 음성·터치 주문 | 브라우저 Web Speech API(STT·TTS)로 듣고 말합니다. 음성과 터치가 같은 장바구니를 바꾸며, 큰 글씨·천천히 듣기 모드를 제공합니다. |
-| GPT 주문 판단 | 메뉴·옵션, 현재 화면과 장바구니, 매장 정보, 승인 사례를 근거로 고객 답변과 구조화된 동작(메뉴 열기, 담기·삭제·수량 변경, 재질문 등)을 생성합니다. 서버와 프론트엔드가 메뉴 ID·옵션·동작 순서를 다시 검증합니다. |
-| 접근 감지 | 카메라 영상 변화를 브라우저 안에서만 감지해 먼저 인사합니다. 영상은 저장하거나 전송하지 않습니다. |
-| 주문 완료 | 매장/포장, 일회용품, 결제수단을 고르고 서버가 주문을 저장해 번호를 발급합니다. 주문번호는 영업일마다 001부터 다시 시작합니다(매일 21시 마감 기준). |
-| 멀티에이전트 리뷰 | 질문 생성 → 행동 실행 → 평가 → 최종평가 교정 → 같은 초기 상태로 재검증 → 자동 승인 또는 감독자 검토. 에이전트별 시간·토큰·추정 비용을 기록합니다. |
-| RAG 학습 루프 | 승인된 응대 사례를 PostgreSQL에 저장하고 Qdrant 벡터 검색으로 새 주문에 참고 사례를 최대 3건 제공합니다. 모델 가중치를 바꾸지 않고도 교정 내용이 즉시 반영됩니다. |
-| RAG 성장 곡선 | 리뷰 화면의 'RAG 곡선' 탭에서 질문 100건 묶음별 첫 판정 통과율, 응답 시간 중앙값, 검색 품질(Hit@3)을 한눈에 봅니다. |
+| 작은 글씨, 여러 단계로 숨은 메뉴와 옵션 | 음성과 큰 버튼, 말 한마디로 메뉴·옵션·수량까지 처리 |
+| 축약·사투리·말바꿈("아아 둘", "아까 그거 빼 줘") | 현재 화면과 장바구니를 함께 보고 판단하는 GPT 주문 |
+| LLM이 틀리게 응대했을 때 고칠 방법 | 사람이 고친 정답이 모델 재학습 없이 다음 주문에 바로 반영되는 RAG 피드백 루프 |
+| 정말 나아지고 있는지 증명하기 어려움 | 100건 묶음 첫 판정 통과율·응답 시간·검색 Hit@3 성장 곡선 |
 
-## 화면
+## 3. 서비스에서 중요한 점
+
+| 원칙 | 내용 |
+| --- | --- |
+| 취약계층 배려 응대 | 짧고 천천히 안내하고, 큰 글씨·천천히 듣기 모드를 제공합니다. "어디를 눌러요?"처럼 방법을 물으면 대신 누르지 않고 설명하며, 처음으로 돌아갈 때는 주문 삭제 여부를 먼저 확인합니다. |
+| 말과 화면의 일치 | 말로 한 주문은 실제 장바구니와 화면 버튼에 똑같이 반영되고, 서버와 프론트엔드가 메뉴 ID·옵션·동작 순서를 다시 검증합니다. |
+| 손님의 언어로 응답 | 영어로 물으면 영어로 안내합니다. |
+| 근거 있는 안내만 | 알레르기·영양·샷 수는 등록 자료로만 답하고, 자료에 없으면 지어내지 않고 직원 확인을 안내합니다. |
+| 범위 밖 요청 처리 | 기차표 예매나 설정 공개 같은 요청에는 정중히 역할 범위를 알리고, 따뜻한 물·포크처럼 실물이 필요한 요청은 직원에게 연결합니다. 반대로 디카페인 변경처럼 키오스크가 풀 수 있는 요청은 직원에게 넘기지 않습니다. |
+| 사람이 고치면 바로 나아지는 구조 | 감독자가 저장한 정답과 검증된 교정은 승인 사례가 되어 다음 주문의 참고 사례로 즉시 쓰입니다. |
+| 개인정보 배려 | 카메라 접근 감지는 브라우저 안에서만 영상 변화를 보고, 영상은 저장하거나 전송하지 않습니다. |
+
+## 4. 기술 스택
+
+| 영역 | 기술 |
+| --- | --- |
+| Frontend | ![React](https://img.shields.io/badge/React-61DAFB?style=flat&logo=react&logoColor=black) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat&logo=typescript&logoColor=white) ![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat&logo=vite&logoColor=white) Web Speech API(STT·TTS) |
+| Backend | ![Python](https://img.shields.io/badge/Python_3.12-3776AB?style=flat&logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white) SQLAlchemy · Alembic |
+| AI | ![OpenAI](https://img.shields.io/badge/OpenAI_GPT_6.2--sol-412991?style=flat&logo=openai&logoColor=white) ![scikit-learn](https://img.shields.io/badge/scikit--learn-F7931E?style=flat&logo=scikitlearn&logoColor=white) FastEmbed(paraphrase-multilingual-MiniLM-L12-v2) |
+| Database | ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white) ![Qdrant](https://img.shields.io/badge/Qdrant-DC244C?style=flat) |
+| Infra | ![Docker](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat&logo=docker&logoColor=white) ![Terraform](https://img.shields.io/badge/Terraform-844FBA?style=flat&logo=terraform&logoColor=white) ![AWS](https://img.shields.io/badge/AWS_EC2·S3·SSM·Budgets-232F3E?style=flat&logo=amazonwebservices&logoColor=white) ![Caddy](https://img.shields.io/badge/Caddy_HTTPS-1F88C0?style=flat&logo=caddy&logoColor=white) |
+
+## 5. 주요 기능
+
+| 기능 | 설명 |
+| :---: | --- |
+| 음성·터치 주문 | 말로 메뉴·옵션·수량을 고르고, 같은 주문을 큰 버튼으로도 이어서 수정 |
+| GPT 주문 판단 | 메뉴·현재 화면·장바구니·매장 정보·승인 사례를 근거로 답변과 화면 동작 생성 |
+| 접근 감지 인사 | 손님이 다가오면 먼저 인사하고 마이크를 켬 |
+| 주문 완료 | 매장/포장, 일회용품, 결제수단 선택 후 주문번호 발급(영업일마다 001부터, 21시 마감 기준) |
+| 멀티에이전트 리뷰 | 질문 생성 → 응대 실행 → 평가 → 교정·재검증 → 자동 승인 또는 감독자 검토 |
+| RAG 성장 곡선 | 100건 묶음별 첫 판정 통과율, 응답 시간, 검색 Hit@3를 한 화면에서 확인 |
 
 | 평가 대기와 응대 검토 | RAG 성장 곡선 |
 | --- | --- |
 | ![평가 대기 화면](docs/images/review_inbox.png) | ![RAG 곡선 탭](docs/images/review_rag_curve.png) |
 
-## 서비스 구성
+## 6. 시스템 아키텍처
+
+### 📌 서비스 구성
 
 ```mermaid
 flowchart LR
@@ -59,7 +118,7 @@ flowchart LR
 - **승인 사례 검색**: Qdrant에서 후보 최대 15건을 찾고, 백엔드가 원본 버전·문자 유사도·장바구니와 대화 맥락으로 최대 3건을 고릅니다. 질문과 근거가 겹치지 않는 사례(어떤 질문에나 가깝게 뜨는 허브 사례)는 차단하고, 맞는 사례가 없으면 참고 사례를 넣지 않습니다. 벡터 검색이 준비되지 않으면 문자 검색으로 이어갑니다.
 - **AWS**: 서울 리전(`ap-northeast-2`) EC2 `t3.medium` 한 대에 위 서비스를 Docker Compose로 띄우고 Terraform으로 구성합니다.
 
-### AWS 배포 구성
+### 📌 AWS 배포 구성
 
 ```mermaid
 flowchart TB
@@ -97,7 +156,7 @@ flowchart TB
 
 공개 포트는 HTTPS 443 하나이며, 공개 SSH와 NAT Gateway는 없습니다. 관리와 리뷰 접속은 Session Manager로만 합니다.
 
-## 데이터베이스 (ERD)
+## 7. ERD
 
 PostgreSQL 한 DB에 주문과 리뷰 데이터를 함께 둡니다. 스키마는 Alembic 마이그레이션(`0001_orders`, `0002_review_postgres`, `0003_daily_order_numbers`)으로 관리하고, 테이블은 외래 키 없이 ID 값으로 이어집니다. 아래는 주요 테이블과 논리적 관계입니다.
 
@@ -198,134 +257,115 @@ erDiagram
 - **RAG 곡선** 점과 실험 조정 기록은 별도 테이블 없이 `paired_evaluations`에 `curve:<건수>`, `curve:retrieval`, `curve:events` ID로 저장합니다.
 - 기존 질문 검수용 `reviews`, `review_history`와 SQLite 이관 기록 `caife_imports` 등 보조 테이블은 생략했습니다.
 
-## 리뷰와 RAG 평가 구조
+## 8. 데이터 준비
 
-1. **질문 생성**: 질문 에이전트가 고령층의 축약·사투리·말바꿈, 주문 중 변경·취소, 매장 문의, 범위 밖 요청을 최대 8건씩 만들고, 별도 호출로 초기 장바구니와 기대 행동을 붙입니다.
-2. **실행**: 행동 에이전트가 실제 주문 처리 코드와 키오스크 상태 재현으로 응대하고, 주문 전후 상태·고객 답변·단계별 시간을 기록합니다.
-3. **평가와 교정**: 평가 에이전트가 통과·실패·검토를 판정합니다. 최종평가 에이전트가 교정안을 만들고 같은 초기 상태에서 다시 실행해 검증합니다.
-4. **승인 사례 RAG**: 검증을 통과한 사례는 자동 승인되어 PostgreSQL에 저장되고 Qdrant에 색인되어, 다음 주문부터 GPT의 참고 사례로 쓰입니다.
-5. **감독자 검토**: 실패·검토·오류는 평가 대기에 쌓입니다. 감독자는 자연어 정답을 저장하거나 실제 응대를 그대로 승인할 수 있고, 학습에 넣지 않을 사례는 '학습 제외'로 처리합니다.
-6. **유사 사례 재평가**: 감독자 정답이 저장되면 평가 대기 중 문장이 비슷한 질문(최대 5건)을 그 정답을 참고해 자동으로 다시 실행·평가합니다. 사람이 고친 내용이 비슷한 실패 사례까지 바로 해결하는지 확인할 수 있습니다.
-7. **성장 곡선**: 자동 실행 100건마다 첫 판정 통과율과 응답 시간을 갱신하고, 검색 품질(Hit@3)은 승인 사례 일부를 질문으로 떼어 두고 나머지를 쌓아 가며 계산합니다(GPT 호출 없음).
+| 구분 | 내용 |
+| --- | --- |
+| 메뉴 | 메가MGC커피 공식 메뉴(메뉴명·이미지·영양 정보)와 패스오더 지점 가격을 수집해 병합 |
+| 매장 안내 | 영업시간·화장실·영수증 수령 방식 등 가상 매장의 공개용 안내 자료 |
+| 전처리 | 메뉴 정규화, 별칭 사전("아아" → 아이스 아메리카노), 온도·옵션·기본 샷 수 정리 |
+| 학습 데이터 | 단일 의도 분류용 합성 주문 문장 576건(학습 288·검증 144·시험 144) |
+| 승인 사례 | 리뷰에서 검증된 응대 사례가 PostgreSQL에 쌓이고 Qdrant에 색인되어 RAG 참고 자료로 사용 |
 
-## RAG 평가 결과
+자세한 내용은 [수집 데이터 보고서](docs/CAIFE_수집_데이터_보고서.pdf)와 [데이터 전처리 결과서](docs/CAIFE_데이터_전처리_결과서.pdf)에 정리했습니다.
+
+## 9. AI 응대와 RAG 피드백 루프
+
+```mermaid
+flowchart LR
+  Q[질문 에이전트<br/>손님 발화 8건씩 생성] --> A[행동 에이전트<br/>실제 키오스크 코드로 응대]
+  A --> J[평가 에이전트<br/>통과·실패·검토]
+  J -->|실패·검토| F[최종평가 에이전트<br/>교정 후 같은 상태로 재검증]
+  J -->|통과| OK[승인 사례]
+  F -->|검증 통과| OK
+  F -->|해결 안 됨| H[감독자 검토]
+  H -->|정답 저장| OK
+  H -->|정답과 비슷한 대기 사례| S[유사 사례 최대 5건 자동 재평가]
+  H -->|부적절한 사례| X[학습 제외]
+  OK --> V[(Qdrant 색인)]
+  V -->|참고 사례 최대 3건| A
+```
+
+1. **질문 에이전트**가 고령층의 축약·사투리·말바꿈, 주문 중 변경·취소, 매장 문의, 범위 밖 요청을 만들고 초기 장바구니와 기대 행동을 붙입니다.
+2. **행동 에이전트**는 실제 주문 처리 코드와 키오스크 상태 재현으로 응대하고, 주문 전후 상태와 답변, 단계별 시간을 남깁니다.
+3. **평가 에이전트**가 판정하고, 실패하면 **최종평가 에이전트**가 교정안을 만들어 같은 초기 상태에서 다시 실행해 검증합니다.
+4. 검증을 통과한 사례는 **승인 사례**로 저장되어 Qdrant에 색인되고, 다음 주문부터 GPT에 참고 사례로 들어갑니다. 질문과 근거가 겹치지 않는 허브 사례는 걸러 내고, 맞는 사례가 없으면 넣지 않습니다.
+5. 자동으로 풀리지 않은 사례는 **감독자**가 정답을 저장하거나, 실제 응대를 그대로 승인하거나, 학습 제외로 처리합니다. 정답을 저장하면 문장이 비슷한 대기 사례까지 자동으로 다시 평가합니다.
+
+## 10. 프로젝트 진행 과정의 주요 기점
+
+| 날짜 | 기점 | 의미 |
+| --- | --- | --- |
+| 10/30 ~ 11/09 | 키오스크 화면, 옵션 선택, 주문 확인·서버 저장 [`7174101`](https://github.com/Genus-Jae/CAIFE/commit/7174101) | 터치만으로도 끝까지 주문되는 기본 흐름 |
+| 11/18 | 브라우저 음성 주문과 한국어 안내 연결 [`97270ba`](https://github.com/Genus-Jae/CAIFE/commit/97270ba) | 서비스의 핵심 경험 시작 |
+| 11/19 | 주문 의도 분류 모델 학습 [`6392a1f`](https://github.com/Genus-Jae/CAIFE/commit/6392a1f) | 합성 시험은 100%였지만 짧은 실제 표현은 58.3%에 그쳐, 복합 주문은 **GPT 판단으로 방향을 정한 근거**가 됨 |
+| 11/23 ~ 11/25 | 질문·행동·평가 멀티에이전트, GPT 6.2-sol로 통일 [`2041d2f`](https://github.com/Genus-Jae/CAIFE/commit/2041d2f) [`1770f12`](https://github.com/Genus-Jae/CAIFE/commit/1770f12) | 사람이 문항을 일일이 만들지 않아도 대량 평가 가능 |
+| 11/25 ~ 11/27 | 최종평가 교정을 다음 주문과 키오스크 실행안으로 연결 [`c121822`](https://github.com/Genus-Jae/CAIFE/commit/c121822) [`acd7650`](https://github.com/Genus-Jae/CAIFE/commit/acd7650) | "틀린 응대를 고쳐서 다시 검증하고 반영"하는 루프 완성 |
+| 11/30 | SQLite → PostgreSQL 전환, Qdrant 승인 사례 검색 [`9baca3f`](https://github.com/Genus-Jae/CAIFE/commit/9baca3f) [`edd1e88`](https://github.com/Genus-Jae/CAIFE/commit/edd1e88) | 운영형 저장소와 벡터 RAG 도입 |
+| 12/01 | Qwen3-0.6B 소형 모델 실험 정리 [`5034e96`](https://github.com/Genus-Jae/CAIFE/commit/5034e96) | CPU 1.67초로 빠르지만 정확도 1/7 → 근거를 남기고 운영에서 제외 |
+| 12/01 | 직원 안내 남발 수정 [`0a39a42`](https://github.com/Genus-Jae/CAIFE/commit/0a39a42) | 키오스크가 풀 수 있는 요청을 직원에게 넘기던 문제를 판정 기준까지 수정 |
+| 12/01 ~ 12/02 | RAG 곡선 탭, 검색 정답 기준을 의도 라벨로 한정, 허브 사례 차단 [`2729121`](https://github.com/Genus-Jae/CAIFE/commit/2729121) [`d058628`](https://github.com/Genus-Jae/CAIFE/commit/d058628) [`039e128`](https://github.com/Genus-Jae/CAIFE/commit/039e128) | 부풀려졌던 검색 지표를 바로잡고 참고 사례 품질 개선 |
+| 12/02 | 평가 기준 정비, 랜덤 묶음 곡선, 유사 사례 재평가 [`a590793`](https://github.com/Genus-Jae/CAIFE/commit/a590793) | 지표 설계 자체를 개선(아래 10-1) |
+| 12/03 | 외국어·알레르기·범위 밖·미등록 옵션 응대 수정 [`fd60cca`](https://github.com/Genus-Jae/CAIFE/commit/fd60cca), 영업일 주문번호 [`fadea35`](https://github.com/Genus-Jae/CAIFE/commit/fadea35) | 9유형 균형 시험에서 드러난 약점 보완 |
+
+### 10-1. RAG 평가지표 설계의 변화
+
+RAG가 "정말 좋아지고 있는지"를 보여 주는 방법 자체를 세 번 바꿨습니다.
+
+1. **고정 7문항 전후 비교**: 같은 문항으로 RAG 적용 전후를 비교했지만, 문항이 적고 승인 사례에 같은 문장이 들어가면 외운 것처럼 보여 성장 측정에는 맞지 않았습니다.
+2. **새 질문 100건 랜덤 묶음**: 매 묶음마다 처음 보는 질문을 새로 만들어 첫 판정 통과율을 쟀습니다. 한 묶음 값은 ±4%p 안팎으로 흔들리므로, 직전 대비 2%p 이내 변화는 정체로 보고 3~4묶음 평균과 표준오차를 함께 보며 판단했습니다.
+3. **9유형 균형 시험**: 랜덤 질문이 쉬운 주문에 치우치는 문제를 막기 위해 외국어 손님, 범위 밖 요청 등 9개 유형을 고르게 섞었습니다. 800~1,000건 구간의 통과율 하락은 이 시험을 투입했기 때문이며, 드러난 약점을 응대 기준과 학습 제외로 보완한 뒤 회복했습니다.
+
+검색 품질은 승인 사례 일부를 질문으로 떼어 두고 나머지를 쌓아 가며 Hit@3·MRR을 계산하고, Wilson 95% 신뢰구간을 함께 표기합니다. 실험 조건을 바꾼 시점은 곡선 위에 조정 기록으로 표시해, 수치 변화가 시험 변경 때문인지 응대 개선 때문인지 구분할 수 있게 했습니다.
+
+## 11. 성과
 
 | 지표 | 결과 |
 | --- | --- |
-| 첫 판정 통과율 | 새로 생성한 질문 1,400건(100건 묶음 14개). 초기 약 70%에서 최근 4묶음 평균 약 86%로 올랐습니다. |
-| 응답 시간 | 행동 에이전트 응답 중앙값 약 2.4초로, 승인 사례가 늘어도 느려지지 않았습니다. |
-| 검색 품질 | 승인 사례 1,097건을 참고할 때 Hit@3 93.1%(Wilson 95% 신뢰구간 약 88~96%), MRR 0.856. 평가 질문 150건 × 시드 3회 평균입니다. |
+| 첫 판정 통과율 | 질문 1,400건(100건 묶음 14개) 기준, 초기 약 70% → 최근 4묶음 평균 약 86% |
+| 응답 시간 | 행동 에이전트 응답 중앙값 약 2.4초, 승인 사례가 늘어도 유지 |
+| 검색 품질 | 승인 사례 1,097건 참고 시 Hit@3 93.1%(Wilson 95% 신뢰구간 약 88~96%), MRR 0.856 |
+| 단순 문의 속도 | 영업시간 문의를 GPT 없이 처리해 2.99초 → 0.21초 |
+| 누적 평가 | 실행 약 1,650건, 승인 사례 약 1,250건 |
+| 산출물 | 요구사항 정의서부터 서비스 테스트 결과서까지 프로젝트 산출물 문서 작성 |
 
-- 800~1,000건 구간의 통과율 하락은 품질 저하가 아니라, 이 구간부터 9개 유형을 고르게 섞은 **유형 균형 시험**을 투입했기 때문입니다. 일반 랜덤 질문보다 어려운 유형(외국어, 알레르기, 범위 밖 요청, 미등록 옵션 등)이 많아져 일시적으로 낮아졌고, 응대 기준을 보완한 뒤 다시 회복했습니다.
-- 묶음마다 문제를 새로 만들기 때문에 한 묶음 값은 ±4%p 안팎으로 흔들립니다. 추세는 3~4묶음 평균으로 봅니다.
+## 12. 한계
 
-### 기타 실험
+- 실제 PG 결제, 카드 승인, POS·영수증 프린터는 연동하지 않은 데모 완료 흐름입니다.
+- 음성 인식이 브라우저 Web Speech API에 의존해, 매장 소음이나 발음에 따라 품질이 달라질 수 있습니다.
+- 첫 판정 통과율은 GPT 평가 에이전트가 채점한 값이라, 사람의 판단과 얼마나 일치하는지는 표본 검수로 보완해야 합니다.
+- 검색은 경량 다국어 임베딩과 허브 사례 차단 규칙에 기대고 있습니다.
+- GPT API 비용과 응답 지연이 있고, EC2 한 대 구성이라 장애 시 서비스가 잠시 멈출 수 있습니다.
 
-| 항목 | 결과 |
+## 13. 이후 고도화 방안
+
+| 한계 | 고도화 방안 |
 | --- | --- |
-| 단일 의도 ML | 합성 문장 576건(학습 288·검증 144·시험 144). 로지스틱 회귀의 합성 시험 144/144, Macro F1 1.000. 별도 짧은 표현 12건에서는 7/12(정확도 58.3%)로, 실제 축약 표현에는 한계가 있어 GPT 판단을 채택했습니다. |
-| GPT 주문 로직 | 같은 5건에서 기대 상태 일치 5/5. 영업시간 문의는 GPT를 거치지 않도록 바꿔 2.99초 → 0.21초. |
-| 로컬 소형 모델 | Qwen3-0.6B LoRA(519건 학습)는 CPU 추론 중앙값 1.67초였지만 기대 주문 상태 통과 1/7건이라 운영에서 제외했습니다. |
+| 결제·POS 미연동 | PG 샌드박스 결제 테스트와 POS·영수증 프린터 연동 |
+| 브라우저 STT 의존 | 실제 매장 소음 환경에서 STT 평가, 서버 STT와 비교 |
+| GPT 채점 신뢰도 | 유형별 표본 감사로 평가 에이전트와 사람 판정의 일치율 측정 |
+| 검색 품질 | 더 큰 다국어 임베딩 모델 교체와 하이브리드 검색 개선 |
+| 비용·지연 | 쌓인 승인 사례로 소형 모델을 파인튜닝해 단순 주문을 처리 |
+| 실사용 검증 | 고령층 사용자 대상 접근성 테스트 |
 
-## 기술 스택
+## 14. 실행 방법
 
-| 영역 | 사용 기술 |
-| --- | --- |
-| 프론트엔드 | React, TypeScript, Vite, Web Speech API |
-| 백엔드 | Python 3.12, FastAPI, SQLAlchemy, Alembic |
-| AI | OpenAI Responses API(GPT 6.2-sol), scikit-learn, FastEmbed(paraphrase-multilingual-MiniLM-L12-v2) |
-| 데이터 | PostgreSQL, Qdrant |
-| 인프라 | Docker Compose, Terraform, AWS EC2·S3·Budgets·Systems Manager, Caddy(HTTPS) |
-
-## 로컬 실행 (Docker)
-
-Python 3.12, Node.js 24, Docker Desktop 기준이며 명령은 저장소 루트의 Windows PowerShell 예시입니다.
-
-1. `.env.example`을 `.env`로 복사하고 값을 채웁니다. `.env`는 Git에서 제외됩니다.
-   - `CAIFE_POSTGRES_ADMIN_PASSWORD`, `CAIFE_POSTGRES_PASSWORD`: 서로 다른 무작위 값
-   - `OPENAI_API_KEY`: GPT 주문과 리뷰에 사용
-2. 메뉴 데이터 `data/menus/mega/mega_menu.json`, 이미지, `processed_v2` 전처리 파일을 준비합니다. 준비 방법은 [메뉴 수집 가이드](scripts/mega/README.md)와 [전처리 가이드](scripts/preprocessing/README.md)를 참고하세요.
-3. 실행합니다.
+로컬에서는 `.env.example`을 `.env`로 복사해 `CAIFE_POSTGRES_ADMIN_PASSWORD`, `CAIFE_POSTGRES_PASSWORD`, `OPENAI_API_KEY`를 넣고, 메뉴 데이터(`data/menus/mega`)를 준비한 뒤 실행합니다.
 
 ```powershell
 docker volume create caife-review_caife_review_data
 docker compose up -d --build
-docker compose ps
 ```
 
 | 화면 | 주소 |
 | --- | --- |
 | 키오스크 | http://127.0.0.1:5173 |
-| API 상태 / 문서 | http://127.0.0.1:8000/api/health · http://127.0.0.1:8000/docs |
 | 운영자 리뷰 | http://127.0.0.1:8501 |
+| API 문서 | http://127.0.0.1:8000/docs |
 
-- 시연용 키오스크 창: `.\scripts\start_kiosk.ps1` (카메라 접근 감지까지 켜려면 `-Camera`). 처음 한 번 마이크·카메라 권한을 허용합니다.
-- 모델은 Compose 환경 변수 `CAIFE_OPENAI_ORDER_MODEL`, `CAIFE_QUESTION_MODEL`, `CAIFE_JUDGE_MODEL`로 바꿀 수 있습니다(기본 `gpt-6.2-sol`).
-- `docker compose down`은 데이터 볼륨을 보존합니다. DB·Qdrant 볼륨 삭제는 데이터 삭제이므로 주의하세요.
+AWS 배포(Terraform → DNS 연결 → S3로 코드·메뉴 전달 → `caife-deploy`)와 로컬 DB 덤프·복원(`scripts/db/backup_pg.ps1`, `infra/aws/restore_pg.sh`)은 [AWS 배포 가이드](infra/aws/README.md)에 정리했습니다. 메뉴 수집과 전처리는 [메뉴 수집 가이드](scripts/mega/README.md), [전처리 가이드](scripts/preprocessing/README.md)를 참고하세요.
 
-### 주요 API
-
-| 엔드포인트 | 용도 |
-| --- | --- |
-| `GET /api/health` | API 상태 |
-| `GET /api/menus`, `GET /api/menu-images/{menu_id}` | 등록 메뉴와 이미지 |
-| `POST /api/assistant/turn` | 음성·텍스트 주문 판단 |
-| `POST /api/orders`, `POST /api/orders/complete` | 주문 저장, 완료와 주문번호 발급 |
-
-### 주문번호
-
-결제 완료 시 서버가 영업일별 카운터를 원자적으로 올려 001부터 번호를 발급합니다. 마감 시각(기본 21시, 한국 시간) 이후 주문은 다음 영업일로 보고 다시 001부터 셉니다. `CAIFE_ORDER_RESET_HOUR`, `CAIFE_BUSINESS_UTC_OFFSET`으로 바꿀 수 있습니다. 같은 요청 ID의 재시도는 같은 번호를 돌려주고, 내용이 다르면 HTTP 409입니다.
-
-## 테스트
-
-```powershell
-node --test frontend/tests/voiceOrder.test.js frontend/tests/orderAssistant.test.js frontend/tests/approachCamera.test.js
-
-$env:PYTHONPATH = 'backend'
-python -m unittest discover -s backend/tests
-Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
-
-python -m unittest discover -s review_app
-terraform -chdir=infra/aws validate
-terraform -chdir=infra/aws test
-```
-
-실제 GPT 연동 확인은 Docker 실행 후 `$env:CAIFE_LIVE_TEST_URL = 'http://127.0.0.1:5173'`을 설정하고 `node --test frontend/tests/orderAssistant.live.test.js`를 실행합니다(유료 GPT 요청 2회, 주문 저장·결제 없음).
-
-## AWS 배포
-
-자세한 절차는 [AWS 배포 가이드](infra/aws/README.md)에 있습니다. 요약하면 다음과 같습니다.
-
-1. **인프라 생성**: `infra/aws/terraform.tfvars.example`을 복사해 `demo_domain`(배포 주소로 쓸 도메인)과 필요하면 `budget_alert_email`을 넣고 `terraform plan` → `apply`. 서울 리전 EC2 `t3.medium`, 고정 IPv4, 암호화 EBS, 비공개 S3 버킷이 만들어집니다. 월 예산(기본 20달러)을 넘으면 이메일 알림이 옵니다.
-2. **DNS 연결**: 도메인의 A 레코드를 `terraform output`의 `public_ipv4`에 연결하면 Caddy가 HTTPS 인증서를 자동 발급합니다.
-3. **코드·메뉴 전달**: `git archive`로 묶은 소스와 메뉴 자료를 S3에 올립니다.
-4. **서버 배포**: Session Manager로 EC2에 접속해 OpenAI 키와 데모 로그인 비밀번호 해시를 서버 파일에만 입력하고 `caife-deploy`를 실행합니다. 키와 비밀번호는 Git·Terraform·S3에 남기지 않습니다.
-5. **확인**: `<배포 URL>`에서 로그인 후 음성 주문부터 주문 완료까지 확인합니다. 리뷰는 필요할 때만 `review` 프로필로 띄우고 포트 포워딩으로 접속합니다.
-
-### DB 덤프와 복원
-
-승인 사례와 평가 기록은 로컬 PostgreSQL에 있으므로 최초 배포 직후 한 번 서버로 옮깁니다. Qdrant는 옮기지 않고 `vector-index`가 승인 사례로 다시 만듭니다. 덤프 파일(`backups/`)은 Git에서 제외됩니다.
-
-로컬 PC (`docker compose up` 실행 중):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\db\backup_pg.ps1
-aws s3 cp backups\caife_<시각>.dump "s3://$bucket/backup/caife.dump" --region ap-northeast-2
-```
-
-서버 (`caife-deploy` 이후):
-
-```bash
-sudo -i
-source /etc/caife/deploy.env
-aws s3 cp "s3://$CAIFE_BUCKET/backup/caife.dump" /root/caife.dump --only-show-errors
-bash /opt/caife/current/infra/aws/restore_pg.sh /root/caife.dump
-rm -f /root/caife.dump
-```
-
-복원 스크립트는 쓰기 서비스를 잠시 멈추고 덤프를 덮어쓴 뒤 `kiosk_runs`, `run_approvals` 건수를 출력하고 백엔드와 색인 서비스를 다시 띄웁니다. 리뷰 화면에서 "검색 품질 다시 계산"을 누르면 Hit@3가 서버 기준으로 다시 계산됩니다.
-
-## 폴더 구조
+## 15. 폴더 구조
 
 ```text
 CAIFE/
@@ -372,16 +412,7 @@ CAIFE/
 └── docs/                        제출 산출물 PDF, README 이미지
 ```
 
-## 한계와 향후 과제
-
-- 실제 PG 결제, 카드 승인, POS·영수증 프린터 연동은 구현하지 않은 데모 흐름입니다.
-- 음성 인식은 브라우저 Web Speech API에 의존하므로 브라우저와 마이크 환경에 따라 품질이 달라집니다.
-- 첫 판정 통과율은 GPT 평가 에이전트의 판정이므로, 감독자 표본 검수로 판정 신뢰도를 함께 관리해야 합니다.
-- 검색은 다국어 MiniLM 임베딩과 허브 사례 차단 규칙에 기대고 있어, 더 큰 임베딩 모델로 교체하는 것이 다음 개선 과제입니다.
-- GPT API 호출 비용과 응답 지연이 있습니다. 소형 모델 파인튜닝은 제출 이후 고도화 항목입니다.
-- EC2 한 대 구성이라 장애 시 서비스가 일시 중단될 수 있습니다.
-
-## 산출물
+## 16. 주요 문서
 
 - 기획: [요구사항 정의서](docs/CAIFE_요구사항_정의서.pdf) · [WBS](docs/CAIFE_WBS.pdf) · [프로젝트 기획서](docs/CAIFE_프로젝트_기획서.pdf) · [화면설계서](docs/CAIFE_화면설계서.pdf)
 - 데이터: [수집 데이터 보고서](docs/CAIFE_수집_데이터_보고서.pdf) · [저장소 설계서](docs/CAIFE_데이터베이스_저장소_설계서.pdf) · [전처리 결과서](docs/CAIFE_데이터_전처리_결과서.pdf)
@@ -389,6 +420,8 @@ CAIFE/
 - 시스템: [AI 시스템 아키텍처](docs/CAIFE_AI_시스템_아키텍처.pdf) · [AWS 시스템 구성도](docs/CAIFE_시스템_구성도.pdf) · [서비스 테스트 결과서](docs/CAIFE_서비스_테스트_계획_및_결과_보고서.pdf)
 - LLM: [LLM 활용 소프트웨어](docs/CAIFE_LLM_활용_소프트웨어.pdf) · [LLM 연동 웹 애플리케이션](docs/CAIFE_개발된_LLM_연동_웹_애플리케이션.pdf)
 
-## 데이터 출처
+데이터 출처: [메가MGC커피 공식 메뉴](https://www.mega-mgccoffee.com/menu/menu.php?category=1&menu_category1=1&menu_category2=1&page=1), [패스오더 고색산업단지점 메뉴](https://app.passorder.co.kr/normal/4d1abd73-c5bb-45d0-b787-ff341b9f84f9/menus). 가격과 이미지는 학습·시연 목적으로만 사용했습니다.
 
-[메가MGC커피 공식 메뉴](https://www.mega-mgccoffee.com/menu/menu.php?category=1&menu_category1=1&menu_category2=1&page=1), [패스오더 고색산업단지점 메뉴](https://app.passorder.co.kr/normal/4d1abd73-c5bb-45d0-b787-ff341b9f84f9/menus). 가격과 이미지는 해당 자료의 이용 조건을 따르며 학습·시연 목적으로만 사용합니다. 공통 옵션과 금액은 CAIFE 초기 설정입니다.
+## 17. 한 줄 회고
+
+> 그동안 수업에서 배운 전반적인 내용을 하나의 서비스에 적용해 보는 프로젝트였습니다. 데이터 수집부터 ML, LLM, RAG, 멀티에이전트, 배포까지 따로 배웠던 조각들을 직접 이어 붙이면서, 각 기술이 실제 서비스에서 왜 필요한지 몸으로 이해할 수 있었습니다. 특히 "좋아졌다"를 숫자로 증명하려다 지표가 부풀려진 것을 발견하고 평가 방식을 몇 번이고 다시 설계한 과정이 가장 큰 배움이었습니다. 모델을 잘 고르는 것만큼, 틀린 응대를 사람이 쉽게 고치고 그 결과를 정직하게 측정하는 구조가 중요하다는 것을 알게 되었습니다.
