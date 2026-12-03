@@ -77,6 +77,18 @@ CAIFE는 작은 글씨와 복잡한 메뉴 단계 때문에 키오스크 앞에�
 | 멀티에이전트 리뷰 | 질문 생성 → 응대 실행 → 평가 → 교정·재검증 → 자동 승인 또는 감독자 검토 |
 | RAG 성장 곡선 | 100건 묶음별 첫 판정 통과율, 응답 시간, 검색 Hit@3를 한 화면에서 확인 |
 
+### 🖥️ 키오스크 주문 흐름
+
+시작부터 결제 완료까지 실제 키오스크 화면입니다. 음성으로 주문한 메뉴와 터치로 고른 메뉴가 같은 장바구니에 담기고, 주문 확인 → 일회용품 → 결제 방법 → 최종 확인 4단계로 결제를 마칩니다.
+
+<table>
+  <tr><td align="center" width="33%" valign="top"><img src="docs/images/kiosk/01_start.png" alt="① 시작 화면" width="100%"/><br><b>① 시작 화면</b><br><sub>매장/포장 선택, 큰 글씨·천천히 듣기</sub></td><td align="center" width="33%" valign="top"><img src="docs/images/kiosk/02_menu.png" alt="② 메뉴 화면" width="100%"/><br><b>② 메뉴 화면</b><br><sub>카테고리·검색·큰 메뉴 카드</sub></td><td align="center" width="33%" valign="top"><img src="docs/images/kiosk/03_voice_order.png" alt="③ 음성 주문" width="100%"/><br><b>③ 음성 주문</b><br><sub>"아이스 아메리카노 두 잔 주세요" → 장바구니에 바로 반영</sub></td></tr>
+  <tr><td align="center" width="33%" valign="top"><img src="docs/images/kiosk/04_options.png" alt="④ 옵션 선택" width="100%"/><br><b>④ 옵션 선택</b><br><sub>터치로 메뉴 추가, 샷·텀블러 등 옵션</sub></td><td align="center" width="33%" valign="top"><img src="docs/images/kiosk/05_confirm.png" alt="⑤ 주문 확인" width="100%"/><br><b>⑤ 주문 확인</b><br><sub>메뉴·수량·이용 방법 확인, 수량 조절</sub></td><td align="center" width="33%" valign="top"><img src="docs/images/kiosk/06_disposables.png" alt="⑥ 일회용품" width="100%"/><br><b>⑥ 일회용품</b><br><sub>빨대·캐리어 필요 여부</sub></td></tr>
+  <tr><td align="center" width="33%" valign="top"><img src="docs/images/kiosk/07_payment.png" alt="⑦ 결제 방법" width="100%"/><br><b>⑦ 결제 방법</b><br><sub>카드·간편결제 등 선택</sub></td><td align="center" width="33%" valign="top"><img src="docs/images/kiosk/08_final_check.png" alt="⑧ 최종 확인" width="100%"/><br><b>⑧ 최종 확인</b><br><sub>메뉴·금액·결제 방법 마지막 확인</sub></td><td align="center" width="33%" valign="top"><img src="docs/images/kiosk/09_complete.png" alt="⑨ 결제 완료" width="100%"/><br><b>⑨ 결제 완료</b><br><sub>주문번호 발급(영업일마다 001부터)</sub></td></tr>
+</table>
+
+### 🛠️ 운영자 리뷰 화면
+
 | 평가 대기와 응대 검토 | RAG 성장 곡선 |
 | --- | --- |
 | ![평가 대기 화면](docs/images/review_inbox.png) | ![RAG 곡선 탭](docs/images/review_rag_curve.png) |
