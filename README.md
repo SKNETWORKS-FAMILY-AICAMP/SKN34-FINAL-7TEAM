@@ -59,6 +59,145 @@ flowchart LR
 - **승인 사례 검색**: Qdrant에서 후보 최대 15건을 찾고, 백엔드가 원본 버전·문자 유사도·장바구니와 대화 맥락으로 최대 3건을 고릅니다. 질문과 근거가 겹치지 않는 사례(어떤 질문에나 가깝게 뜨는 허브 사례)는 차단하고, 맞는 사례가 없으면 참고 사례를 넣지 않습니다. 벡터 검색이 준비되지 않으면 문자 검색으로 이어갑니다.
 - **AWS**: 서울 리전(`ap-northeast-2`) EC2 `t3.medium` 한 대에 위 서비스를 Docker Compose로 띄우고 Terraform으로 구성합니다.
 
+### AWS 배포 구성
+
+```mermaid
+flowchart TB
+  subgraph Internet
+    C[손님 브라우저]
+    A[발표자 PC]
+  end
+  subgraph AWS["AWS 서울 리전 (ap-northeast-2) · Terraform"]
+    subgraph VPC["VPC · 공개 서브넷 · 인터넷 게이트웨이"]
+      subgraph EC2["EC2 t3.medium · Amazon Linux 2023 · 고정 IPv4"]
+        GW[gateway<br/>Caddy HTTPS 443<br/>로그인 + 정적 키오스크]
+        BE[backend]
+        VI[vector-index]
+        PG[(postgres)]
+        QD[(qdrant)]
+        RV[review<br/>127.0.0.1:8501]
+      end
+      EBS[(암호화 EBS<br/>DB·색인·모델 캐시)]
+    end
+    S3[(비공개 S3<br/>릴리스·메뉴 자료·DB 덤프)]
+    SSM[Systems Manager<br/>Session Manager]
+    BUD[AWS Budgets<br/>월 예산 알림]
+  end
+  C -->|HTTPS 443| GW
+  GW -->|/api| BE
+  BE --> PG
+  BE --> VI --> QD
+  RV --> BE
+  PG --- EBS
+  QD --- EBS
+  EC2 -->|IAM 역할로 읽기| S3
+  A -->|세션·포트 포워딩| SSM --> EC2
+  BE -->|HTTPS| OAI[OpenAI API]
+```
+
+공개 포트는 HTTPS 443 하나이며, 공개 SSH와 NAT Gateway는 없습니다. 관리와 리뷰 접속은 Session Manager로만 합니다.
+
+## 데이터베이스 (ERD)
+
+PostgreSQL 한 DB에 주문과 리뷰 데이터를 함께 둡니다. 스키마는 Alembic 마이그레이션(`0001_orders`, `0002_review_postgres`, `0003_daily_order_numbers`)으로 관리하고, 테이블은 외래 키 없이 ID 값으로 이어집니다. 아래는 주요 테이블과 논리적 관계입니다.
+
+```mermaid
+erDiagram
+  orders ||--o| order_numbers : "결제 완료 시 번호 발급"
+  order_daily_counters ||--o{ order_numbers : "영업일별 카운터"
+  kiosk_runs ||--o{ kiosk_runs : "parent (재실행·교정)"
+  kiosk_runs ||--o| run_approvals : "승인 사례"
+  kiosk_runs ||--o| triage_log : "감독자 처리 결과"
+  kiosk_runs ||--o{ supervisor_reviews : "감독자 의견·정답"
+  kiosk_runs ||--o{ review_gpt_usage : "에이전트별 토큰"
+  review_gpt_usage ||--o| review_gpt_prices : "응답별 비용"
+  auto_jobs ||--o{ auto_samples : "자동 실행 사례"
+  auto_samples |o--|| kiosk_runs : "run_id"
+  run_models |o--o{ run_approvals : "재학습 모델"
+
+  orders {
+    text request_id PK
+    text payload "주문 내용 JSON"
+    text result "검증된 영수증 JSON"
+  }
+  order_numbers {
+    bigint number PK
+    text request_id UK
+    text business_date "영업일"
+    int daily_number "손님에게 보이는 번호"
+  }
+  order_daily_counters {
+    text business_date PK
+    int last_number
+  }
+  kiosk_runs {
+    text id PK
+    text kind "실행 종류"
+    text text "손님 발화"
+    text status "통과·실패·검토·오류"
+    text detail "상태·행동·답변·시간 JSON"
+    text parent
+    text created
+  }
+  run_approvals {
+    text run_id PK
+    text text
+    text intent
+    text kind
+    text feedback "감독자 정답"
+    text sample_key UK
+    text example "RAG 참고 사례 JSON"
+    bigint model_id
+  }
+  triage_log {
+    text run_id PK
+    text disposition "평가 완료·학습 제외 등"
+    text note
+  }
+  supervisor_reviews {
+    bigint id PK
+    text run_id
+    text decision
+    text feedback
+  }
+  review_gpt_usage {
+    text response_id PK
+    text run_id
+    text role "질문·행동·평가·최종평가"
+    bigint total_tokens
+  }
+  review_gpt_prices {
+    text response_id PK
+    text model
+    bigint nanodollars
+  }
+  auto_jobs {
+    text id PK
+    int target
+    bigint budget
+    text state
+    bigint spent
+  }
+  auto_samples {
+    text fingerprint PK
+    text run_id UK
+    text job_id
+  }
+  run_models {
+    bigint id PK
+    text report
+    bytea artifact "의도 분류 모델"
+  }
+  paired_evaluations {
+    text id PK "비교 실험, curve:* 곡선 점·조정 기록"
+    text report
+  }
+```
+
+- **Qdrant** `caife_approved_v2` 컬렉션에는 승인 질문 벡터(384차원)와 `run_approvals`의 사례 ID·버전 지문만 저장합니다. 원본은 항상 PostgreSQL에서 다시 확인합니다.
+- **RAG 곡선** 점과 실험 조정 기록은 별도 테이블 없이 `paired_evaluations`에 `curve:<건수>`, `curve:retrieval`, `curve:events` ID로 저장합니다.
+- 기존 질문 검수용 `reviews`, `review_history`와 SQLite 이관 기록 `caife_imports` 등 보조 테이블은 생략했습니다.
+
 ## 리뷰와 RAG 평가 구조
 
 1. **질문 생성**: 질문 에이전트가 고령층의 축약·사투리·말바꿈, 주문 중 변경·취소, 매장 문의, 범위 밖 요청을 최대 8건씩 만들고, 별도 호출로 초기 장바구니와 기대 행동을 붙입니다.
@@ -189,14 +328,48 @@ rm -f /root/caife.dump
 ## 폴더 구조
 
 ```text
-frontend/src        키오스크 화면 (order: 메뉴·장바구니, checkout: 주문 확인·완료, voice: STT·TTS·접근 감지)
-backend/app         FastAPI (assistant_turn·openai_order: 주문 판단, review_feedback·vector_*: 승인 사례 검색, order_storage: 주문·번호)
-backend/migrations  Alembic 스키마
-review_app          멀티에이전트 리뷰 (질문 생성·실행·평가·교정, 유사 사례 재평가, 비용 집계, RAG 곡선)
-scripts             메뉴 수집(mega), 전처리·의도 모델 학습(preprocessing), DB 백업(db), 키오스크 실행
-models              단일 의도 분류 모델과 지표
-infra/aws           Terraform, AWS Compose, Caddy, 배포·복원 스크립트
-docs                제출 산출물 PDF와 README 이미지
+CAIFE/
+├── compose.yaml                 로컬 Docker Compose (postgres, qdrant, vector-index, backend, frontend, review)
+├── .env.example                 환경 변수 예시 (.env는 Git 제외)
+├── frontend/                    키오스크 (React·TypeScript·Vite)
+│   ├── src/App.tsx              주문 상태와 동작 연결
+│   ├── src/features/order/      메뉴·장바구니, GPT 동작 검증(orderAssistant.js), 음성 주문 해석
+│   ├── src/features/checkout/   주문 확인·결제수단·완료
+│   ├── src/features/voice/      STT·TTS, 카메라 접근 감지, 주문 안내
+│   ├── src/ui/                  공통 버튼·대화상자·수량 조절
+│   └── tests/                   node --test 단위·연동 테스트
+├── backend/
+│   ├── app/main.py              FastAPI 진입점
+│   ├── app/assistant_turn.py    주문 요청 처리와 동작 검증
+│   ├── app/openai_order.py      프롬프트·응답 스키마·GPT 호출
+│   ├── app/assistant_evidence.py 메뉴·매장 근거 조회
+│   ├── app/review_feedback.py   승인 사례 선택(허브 차단 포함)
+│   ├── app/vector_index.py      vector-index 서비스(색인·검색·검색 품질 평가)
+│   ├── app/vector_client.py     백엔드 → vector-index 호출
+│   ├── app/rag_eval.py          Hit@3·MRR 검색 품질 계산
+│   ├── app/menus.py, orders.py, order_storage.py  메뉴·주문·영업일 주문번호
+│   ├── migrations/versions/     Alembic 0001~0003
+│   └── tests/
+├── review_app/                  멀티에이전트 리뷰 (FastAPI + 정적 화면)
+│   ├── question_scenarios.py    질문 에이전트
+│   ├── run_review.py            실행·평가·승인·유사 사례 재평가 API
+│   ├── kiosk_replay.mjs         키오스크 상태 재현
+│   ├── final_answer.py          최종평가 교정
+│   ├── automatic.py, batch_meter.py  자동 실행과 비용 한도
+│   ├── rag_curve.py             RAG 곡선(통과율·응답 시간·Hit@3)
+│   ├── comparisons.py, holdout.py, run_training.py  전후 비교·의도 모델 재학습
+│   └── static/runs.*            운영자 화면
+├── scripts/
+│   ├── mega/                    메가MGC커피 메뉴·이미지·가격 수집
+│   ├── preprocessing/           메뉴 정규화·별칭, 합성 문장, 의도 모델 학습
+│   ├── db/backup_pg.ps1         로컬 PostgreSQL 덤프
+│   └── start_kiosk.ps1          시연용 키오스크 창
+├── models/                      의도 분류 모델(intent_baseline)과 검색 실험 지표
+├── infra/
+│   ├── aws/                     Terraform, compose.aws.yaml, Caddy, deploy.sh, restore_pg.sh
+│   └── postgres/init.sql        앱 DB 사용자 초기화
+├── data/                        메뉴 원본·이미지·전처리 자료 (Git 제외)
+└── docs/                        제출 산출물 PDF, README 이미지
 ```
 
 ## 한계와 향후 과제
