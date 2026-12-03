@@ -10,3 +10,13 @@ python scripts/mega/download_images.py --menu-file data/menus/mega/mega_menu.jso
 ```
 
 `index.json`은 메뉴 ID와 저장한 파일명을 연결하며 `download_report.json`은 성공·실패를 기록합니다. 재실행할 때 정상 저장된 파일은 다시 내려받지 않습니다. 출력 폴더는 Git에서 제외되는 로컬 디렉터리를 사용합니다. 이미지의 재사용이나 공개 범위는 권리자의 조건을 따릅니다.
+
+## 키오스크 카드 이미지
+
+수집한 원본으로 320픽셀 이내의 WebP를 생성합니다. 사진의 비율을 유지하고 원본과 색인은 그대로 보관합니다.
+
+```powershell
+python scripts/mega/build_image_cards.py --images data/menus/mega/images --output data/menus/mega/images/cards
+```
+
+AWS의 기존 메뉴 데이터 업로드 경로인 `demo-data/menus/images/cards/`에 생성한 WebP를 함께 올립니다. 카드 이미지가 없는 메뉴는 원본을 표시합니다.

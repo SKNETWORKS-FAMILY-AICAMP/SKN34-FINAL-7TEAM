@@ -19,11 +19,11 @@ function DrinkArt({ food = false }) {
   return food ? <svg className="mk-art" viewBox="0 0 100 100" aria-hidden="true"><path d="M18 72c0-14 11-23 18-23 0-13 13-19 24-14 9 4 13 10 13 17 10 3 13 9 13 20z" fill="#d6a371" stroke="#886348" strokeWidth="3"/><path d="M32 57h36M42 45l-1 15M58 43l2 17" fill="none" stroke="#a87855" strokeWidth="3" strokeLinecap="round"/><path d="M14 77h73" stroke="#b7a393" strokeWidth="4" strokeLinecap="round"/></svg> : <svg className="mk-art" viewBox="0 0 100 100" aria-hidden="true"><path d="M28 36h41l-4 39c-1 8-7 12-16 12s-15-4-16-12z" fill="#d5a071" stroke="#785843" strokeWidth="3"/><path d="M28 36h41l-1 10H29z" fill="#f5debf" stroke="#785843" strokeWidth="3"/><path d="M27 32h43" stroke="#785843" strokeWidth="5" strokeLinecap="round"/><path d="M43 60h1M55 60h1" stroke="#fff9ee" strokeWidth="4" strokeLinecap="round"/><path d="M44 69q5 5 10 0" fill="none" stroke="#fff9ee" strokeWidth="3" strokeLinecap="round"/></svg>;
 }
 
-function MenuPhoto({ item }: { item: MenuItem }) {
+function MenuPhoto({ item, priority = false }: { item: MenuItem; priority?: boolean }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => { setFailed(false); }, [item.id]);
   if (failed || !item.id) return <DrinkArt food={item.group === '푸드'}/>;
-  return <img className="mk-menu-photo" src={`/api/menu-images/${encodeURIComponent(item.id)}`} alt="" loading="lazy" onError={() => setFailed(true)}/>;
+  return <img className="mk-menu-photo" src={`/api/menu-images/${encodeURIComponent(item.id)}?size=card`} alt="" loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : "auto"} onError={() => setFailed(true)}/>;
 }
 
 type OptionProps = {
@@ -53,7 +53,7 @@ function OptionDialog({ item, onClose, onAdd, guide, optionDraft, setOptionDraft
     <header className="mk-dialog-heading"><div><span className="mk-eyebrow">메뉴 선택 · 옵션</span><h2 id="mk-option-title">옵션을 선택해 주세요</h2></div><Button type="button" className="mk-close" aria-label="메뉴 선택 닫기" onClick={onClose}>×</Button></header>
     <div className="mk-dialog-body">
       <div className="mk-selected">
-        <div className="mk-selected-art"><MenuPhoto item={item}/></div>
+        <div className="mk-selected-art"><MenuPhoto item={item} priority/></div>
         <div className="mk-selected-info">
           <h3>{item.name}</h3><p className="mk-unit-price">{priceText(item.price)} / 1개</p>
           {item.description_raw && <p>{item.description_raw}</p>}
@@ -145,7 +145,7 @@ export default function MenuKiosk({
     <main className="mk-menu" ref={menuScroll}><div className="mk-menu-title"><div><h1>{category === '전체' ? '어떤 메뉴를 드실까요?' : category}</h1></div><Button className="mk-listen" disabled={loadState !== 'ready'} onClick={() => speak?.(visible.length ? `현재 페이지 메뉴입니다. ${visible.map((i) => i.name).join(', ')}.` : '표시할 메뉴가 없습니다.')}>🔊 메뉴 듣기</Button>{speaking && <Button className="mk-listen" onClick={stopSpeech}>음성 멈추기</Button>}</div>
       <div className="mk-search"><label htmlFor="mk-query">메뉴 검색</label><input type="search" id="mk-query" value={search} placeholder="메뉴 이름이나 재료를 입력하세요" onChange={(event) => { setSearch(event.target.value); setPage(1); }}/></div>
       {loadState === 'loading' && <p className="mk-status" role="status">메뉴를 불러오고 있어요.</p>}{loadState === 'error' && <div className="mk-status" role="alert">메뉴 데이터를 불러오지 못했어요. <Button className="mk-secondary" onClick={onRetry}>다시 불러오기</Button></div>}
-      {loadState === 'ready' && <><div className="mk-results">{filtered.length}개 메뉴 항목 · {page}/{pages}쪽</div>{visible.length ? <div className="mk-grid">{visible.map((item) => <Button className="mk-card" key={item.id} aria-label={[item.name, tempText(item), priceText(item.price)].filter(Boolean).join(', ')} onClick={() => onSelectItem(item)}><span className="mk-card-art"><MenuPhoto item={item}/></span>{item.is_new && <span className="mk-new">신상품</span>}<strong>{item.name}</strong><span className="mk-card-price">{priceText(item.price)}</span></Button>)}</div> : <p className="mk-status">해당하는 메뉴가 없어요. 다른 이름을 검색해 주세요.</p>}
+      {loadState === 'ready' && <><div className="mk-results">{filtered.length}개 메뉴 항목 · {page}/{pages}쪽</div>{visible.length ? <div className="mk-grid">{visible.map((item, index) => <Button className="mk-card" key={item.id} aria-label={[item.name, tempText(item), priceText(item.price)].filter(Boolean).join(', ')} onClick={() => onSelectItem(item)}><span className="mk-card-art"><MenuPhoto item={item} priority={index < 4}/></span>{item.is_new && <span className="mk-new">신상품</span>}<strong>{item.name}</strong><span className="mk-card-price">{priceText(item.price)}</span></Button>)}</div> : <p className="mk-status">해당하는 메뉴가 없어요. 다른 이름을 검색해 주세요.</p>}
       {pages > 1 && <div className="mk-pages"><Button className="mk-secondary" disabled={page === 1} onClick={() => setPage((p) => p - 1)}>← 이전</Button><span>{page} / {pages}</span><Button className="mk-secondary" disabled={page === pages} onClick={() => setPage((p) => p + 1)}>다음 →</Button></div>}
       </>}
     </main>

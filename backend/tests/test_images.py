@@ -6,7 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from app.main import app
+from fastapi import FastAPI
+from app.menus import router
 
 
 class MenuImageTests(unittest.TestCase):
@@ -20,6 +21,8 @@ class MenuImageTests(unittest.TestCase):
         self.env = patch.dict(os.environ, {"CAIFE_MENU_DATA_FILE": str(self.root / "menus.json")})
         self.env.start()
         self.addCleanup(self.env.stop)
+        app = FastAPI()
+        app.include_router(router)
         self.client = TestClient(app)
 
     def test_serves_only_indexed_local_image(self):
@@ -30,6 +33,23 @@ class MenuImageTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.headers["content-type"], "image/png")
         self.assertEqual(result.headers["x-content-type-options"], "nosniff")
+
+    def test_card_images_use_webp_and_fall_back_to_the_original(self):
+        filename = self.menu_id + ".jpg"
+        (self.images / "index.json").write_text(json.dumps({self.menu_id: filename}), encoding="utf-8")
+        (self.images / filename).write_bytes(b"original")
+        url = "/api/menu-images/" + self.menu_id
+
+        self.assertEqual(self.client.get(url, params={"size": "card"}).content, b"original")
+        cards = self.images / "cards"
+        cards.mkdir()
+        (cards / (self.menu_id + ".webp")).write_bytes(b"RIFF1234WEBPthumbnail")
+
+        result = self.client.get(url, params={"size": "card"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.headers["content-type"], "image/webp")
+        self.assertEqual(result.content, b"RIFF1234WEBPthumbnail")
+        self.assertEqual(self.client.get(url).content, b"original")
 
     def test_missing_and_unindexed_images_return_404(self):
         self.assertEqual(self.client.get("/api/menu-images/" + self.menu_id).status_code, 404)

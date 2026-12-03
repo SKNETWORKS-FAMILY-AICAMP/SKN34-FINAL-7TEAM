@@ -2,6 +2,7 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
@@ -89,7 +90,7 @@ def get_menus() -> dict:
 
 
 @router.get("/api/menu-images/{menu_id}")
-def get_menu_image(menu_id: str) -> FileResponse:
+def get_menu_image(menu_id: str, size: Literal["original", "card"] = "original") -> FileResponse:
     """Serve only locally downloaded images listed under a known menu ID."""
     missing = HTTPException(status_code=404, detail="이미지 정보가 없어요.")
     if not re.fullmatch(r"[0-9a-f]{20}", menu_id):
@@ -104,8 +105,22 @@ def get_menu_image(menu_id: str) -> FileResponse:
         }:
             raise missing
         image = images / filename
+        if size == "card":
+            thumbnail = images / "cards" / f"{menu_id}.webp"
+            if not thumbnail.parent.is_symlink() and thumbnail.is_file() and not thumbnail.is_symlink():
+                image = thumbnail
         if not image.is_file() or image.is_symlink():
             raise missing
     except (OSError, UnicodeError, ValueError):
         raise missing from None
-    return FileResponse(image, headers={"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"})
+    media_type = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+    }[image.suffix]
+    return FileResponse(
+        image,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"},
+    )
