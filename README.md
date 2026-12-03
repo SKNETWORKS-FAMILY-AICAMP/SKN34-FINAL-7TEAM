@@ -56,11 +56,11 @@ CAIFE는 작은 글씨와 복잡한 메뉴 단계 때문에 키오스크 앞에�
 
 | 영역 | 기술 |
 | --- | --- |
-| Frontend | ![React](https://img.shields.io/badge/React-61DAFB?style=flat&logo=react&logoColor=black) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat&logo=typescript&logoColor=white) ![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat&logo=vite&logoColor=white) Web Speech API(STT·TTS) |
-| Backend | ![Python](https://img.shields.io/badge/Python_3.12-3776AB?style=flat&logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white) SQLAlchemy · Alembic |
-| AI | ![OpenAI](https://img.shields.io/badge/OpenAI_GPT_6.2--sol-412991?style=flat&logo=openai&logoColor=white) ![scikit-learn](https://img.shields.io/badge/scikit--learn-F7931E?style=flat&logo=scikitlearn&logoColor=white) FastEmbed(paraphrase-multilingual-MiniLM-L12-v2) |
+| Frontend | ![React](https://img.shields.io/badge/React-61DAFB?style=flat&logo=react&logoColor=black) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat&logo=typescript&logoColor=white) ![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat&logo=vite&logoColor=white) ![Web Speech API](https://img.shields.io/badge/Web_Speech_API-4285F4?style=flat&logo=googlechrome&logoColor=white) ![STT·TTS](https://img.shields.io/badge/STT·TTS-5A6B63?style=flat) |
+| Backend | ![Python 3.12](https://img.shields.io/badge/Python_3.12-3776AB?style=flat&logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white) ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-D71F00?style=flat&logo=sqlalchemy&logoColor=white) ![Alembic](https://img.shields.io/badge/Alembic-6BA81E?style=flat) |
+| AI | ![OpenAI GPT 6.2-sol](https://img.shields.io/badge/OpenAI_GPT_6.2--sol-412991?style=flat&logo=openai&logoColor=white) ![scikit-learn](https://img.shields.io/badge/scikit--learn-F7931E?style=flat&logo=scikitlearn&logoColor=white) ![FastEmbed](https://img.shields.io/badge/FastEmbed-7A4BD6?style=flat) ![MiniLM-L12-v2](https://img.shields.io/badge/MiniLM--L12--v2-FFD21E?style=flat&logo=huggingface&logoColor=black) |
 | Database | ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat&logo=postgresql&logoColor=white) ![Qdrant](https://img.shields.io/badge/Qdrant-DC244C?style=flat) |
-| Infra | ![Docker](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat&logo=docker&logoColor=white) ![Terraform](https://img.shields.io/badge/Terraform-844FBA?style=flat&logo=terraform&logoColor=white) ![AWS](https://img.shields.io/badge/AWS_EC2·S3·SSM·Budgets-232F3E?style=flat&logo=amazonwebservices&logoColor=white) ![Caddy](https://img.shields.io/badge/Caddy_HTTPS-1F88C0?style=flat&logo=caddy&logoColor=white) |
+| Infra | ![Docker Compose](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat&logo=docker&logoColor=white) ![Terraform](https://img.shields.io/badge/Terraform-844FBA?style=flat&logo=terraform&logoColor=white) ![AWS EC2·S3·SSM·Budgets](https://img.shields.io/badge/AWS_EC2·S3·SSM·Budgets-232F3E?style=flat&logo=amazonwebservices&logoColor=white) ![Caddy HTTPS](https://img.shields.io/badge/Caddy_HTTPS-1F88C0?style=flat&logo=caddy&logoColor=white) |
 
 ## 5. 주요 기능
 
@@ -216,29 +216,9 @@ erDiagram
 
 리뷰 화면에서 "자동 실행"을 누르면 아래 과정이 GPT API 호출로 이어지며, 사람 손을 거치지 않고도 질문 생성부터 교정·반영까지 한 바퀴가 돌아갑니다.
 
-```mermaid
-flowchart LR
-  subgraph G["① 질문 생성 · GPT API 2회"]
-    Q1[손님 발화 8건 창작] --> Q2[범위 판별 ·<br/>초기 장바구니 · 기대 행동]
-  end
-  subgraph A["② 응대 실행 · GPT API"]
-    R1[참고 사례 최대 3건 검색] --> R2[주문 판단 ·<br/>키오스크 동작 실행]
-  end
-  subgraph E["③ 평가 · GPT API"]
-    E1[응대·상태 변화 채점<br/>통과 / 실패 / 검토]
-  end
-  subgraph C["④ 교정 · GPT API"]
-    C1[최종평가 교정안] --> C2[같은 상태로 재실행·재평가]
-  end
-  G --> A --> E
-  E -->|통과| OK[(⑤ 승인 사례<br/>PostgreSQL + Qdrant)]
-  E -->|실패·검토| C
-  C -->|검증 통과| OK
-  C -->|미해결| H[⑥ 감독자 검토<br/>정답 저장 · 그대로 승인 · 학습 제외]
-  H --> OK
-  H -.->|비슷한 대기 사례 최대 5건| A
-  OK -.->|다음 주문의 참고 사례| R1
-```
+<p align="center">
+  <img src="docs/images/workflow.png" alt="AI 응대와 RAG 피드백 루프" width="100%"/>
+</p>
 
 | 단계 | 하는 일 |
 | --- | --- |
