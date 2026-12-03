@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import Button from '../../ui/Button';
 import QuantityControl from '../../ui/QuantityControl';
 import { Icon, Mascot } from '../voice/OrderGuide';
@@ -10,9 +9,6 @@ type Props = {
   setLargeText: (enabled: boolean) => void;
   slow: boolean;
   setSlow: (enabled: boolean) => void;
-  cameraEnabled: boolean;
-  toggleCamera: () => void;
-  microphoneToggle: ReactNode;
   selectDining: (mode: Dining) => void;
   cart: CartLine[];
   clearCart: () => void;
@@ -23,7 +19,7 @@ type Props = {
 const priceText = (price: number | null) => typeof price === 'number' ? `${price.toLocaleString('ko-KR')}원` : '가격 미확인';
 
 export default function HomeScreen({
-  largeText, setLargeText, slow, setSlow, cameraEnabled, toggleCamera, microphoneToggle,
+  largeText, setLargeText, slow, setSlow,
   selectDining, cart, clearCart, adjustCartQuantity, openCheckout,
 }: Props) {
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -37,8 +33,6 @@ export default function HomeScreen({
         <div className="header-tools">
           <Button className="control-button" aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>가가 <span>{textSizeControl(largeText).label}</span></Button>
           <Button className="control-button" aria-pressed={slow} onClick={() => setSlow(!slow)}><Icon name="volume" size={20}/><span>{slow ? '보통 속도' : '천천히 듣기'}</span></Button>
-          <Button type="button" className="control-button camera-toggle" role="switch" aria-label="카메라 접근 감지" aria-checked={cameraEnabled} onClick={toggleCamera}>카메라 {cameraEnabled ? '켜짐' : '꺼짐'}</Button>
-          {microphoneToggle}
         </div>
       </header>
       <main className="kiosk-main"><section className="home-screen">

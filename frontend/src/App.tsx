@@ -7,7 +7,7 @@ import { useCheckout } from './features/checkout/useCheckout';
 import { addCartItem, cartLineId, categoryFromSpeech, interpretVoiceOrder } from './features/order/voiceOrder.js';
 import { observeApproach } from './features/voice/approachCamera.js';
 import { useVoice } from './features/voice/useVoice';
-import { Icon, OrderGuide } from './features/voice/OrderGuide';
+import { OrderGuide } from './features/voice/OrderGuide';
 import { CART_QUANTITY_BUTTONS, EMPTY_CHECKOUT, EMPTY_OPTIONS, checkoutGuide, getOrderDecision, makeOrderTurn, prepareOrderDecision } from './features/order/orderAssistant.js';
 import type { OrderDecision, ScreenControl } from './features/order/orderAssistant.js';
 import type { AssistantPending, CartLine, Dining, HistoryTurn, KioskState, MenuItem, SelectedOption, VoiceDraft } from './features/order/types';
@@ -21,7 +21,6 @@ const VOICE_INDICATORS: Partial<Record<VoicePhase, string>> = {
   starting: '마이크 준비 중',
   thinking: '주문 내용 확인 중',
 };
-const START_WITH_CAMERA = new URLSearchParams(window.location.search).get('approach') !== 'off';
 
 function ResetOrderDialog({ onCancel, onConfirm, guide }: { onCancel: () => void; onConfirm: () => void; guide: ReactNode }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -53,14 +52,13 @@ export default function App() {
   const [assistantPending, setAssistantPending] = useState<AssistantPending | null>(null);
   const [afterVoiceAdd, setAfterVoiceAdd] = useState(false);
   const [chooseVoiceDining, setChooseVoiceDining] = useState(false);
-  const [cameraEnabled, setCameraEnabled] = useState(START_WITH_CAMERA);
   const assistantRequest = useRef<AbortController | null>(null);
   const orderHistory = useRef<HistoryTurn[]>([]);
   const [greetingPending, setGreetingPending] = useState(false);
   const { checkout, setCheckout, checkoutState, setCheckoutState, receipt, submitting, paymentError,
     paymentBusy, leftDuringCheckout, submit, finish } = useCheckout();
   const { speaking, audioStatus, voicePhase, setVoicePhase, heard, setHeard, voiceMessage, setVoiceMessage,
-    microphoneEnabled, toggleMicrophone, recognitionSupported, automaticSession, silenceRetries, customerPresent,
+    recognitionSupported, automaticSession, silenceRetries, customerPresent,
     cancelRecognition, cancelSpeech, stopAutomaticSession, speak, stopSpeech } = useVoice({
     slow,
     canStart: () => !assistantRequest.current && !paymentBusy.current && !receipt,
@@ -145,7 +143,7 @@ export default function App() {
     }
     setHeard('');
     setScreen('menu');
-    if (microphoneEnabled && recognitionSupported) {
+    if (recognitionSupported) {
       automaticSession.current = true;
       voiceReply('드시고 싶은 메뉴를 골라 주세요.', true);
     } else {
@@ -159,7 +157,7 @@ export default function App() {
   const voiceReply = (message: string, waitForAnswer = false) => {
     orderHistory.current = [...orderHistory.current, { role: 'assistant' as const, text: message.slice(0, 500) }].slice(-8);
     setVoiceMessage(message);
-    if (waitForAnswer && automaticSession.current && microphoneEnabled) {
+    if (waitForAnswer && automaticSession.current) {
       silenceRetries.current = 0;
       setVoicePhase('speaking');
       speak(message, () => {
@@ -364,7 +362,7 @@ export default function App() {
     setGreetingPending(false);
     if (automaticSession.current) return;
     setHeard('');
-    automaticSession.current = microphoneEnabled && Boolean(recognitionSupported);
+    automaticSession.current = recognitionSupported;
     voiceReply(VOICE_GREETING, true);
   });
   const detectNewCustomer = useEffectEvent(() => {
@@ -378,18 +376,16 @@ export default function App() {
     else finishPayment();
   });
   useEffect(() => {
-    if (!cameraEnabled) return;
     return observeApproach({
       onApproach: detectNewCustomer,
       onDeparture: finishApproachSession,
       onUnavailable: () => {
         customerPresent.current = false;
         setGreetingPending(false);
-        setCameraEnabled(false);
         setVoiceMessage('접근 감지를 사용할 수 없어요. 화면에서 주문을 시작해 주세요.');
       },
     });
-  }, [cameraEnabled]);
+  }, []);
   useEffect(() => {
     if (greetingPending && screen === 'home' && !checkout && !receipt && !confirmHome && !cart.length && loadState === 'ready') {
       startAutomaticGreeting();
@@ -411,7 +407,7 @@ export default function App() {
     if (screen === 'menu') {
       const resumeVoice = automaticSession.current || customerPresent.current;
       resetVoice();
-      automaticSession.current = microphoneEnabled && resumeVoice;
+      automaticSession.current = recognitionSupported && resumeVoice;
       pressScreenControl('clear_cart');
       return;
     }
@@ -420,17 +416,6 @@ export default function App() {
     resetVoice();
     voiceReply('주문 목록을 비웠어요. 원하시는 메뉴를 골라 주세요.');
   };
-  const toggleCamera = () => {
-    customerPresent.current = false;
-    setGreetingPending(false);
-    setVoiceMessage('');
-    setCameraEnabled((active) => !active);
-  };
-  const microphoneOn = Boolean(recognitionSupported && microphoneEnabled);
-  const microphoneToggle = <Button type="button" className="control-button microphone-toggle" role="switch"
-    aria-label="음성 주문 마이크" aria-checked={microphoneOn} disabled={!recognitionSupported} onClick={() => toggleMicrophone(Boolean(assistantRequest.current))}>
-    <Icon name="mic" size={20}/><span>마이크 {microphoneOn ? '켜짐' : '꺼짐'}</span>
-  </Button>;
   const voiceIndicator = VOICE_INDICATORS[voicePhase];
   const assistantChoices = assistantPending && assistantPending.choices.length > 0 && !confirmHome && <div className="order-guide-choices">
       {assistantPending.choices.map((choice) => <Button type="button" key={choice}
@@ -459,13 +444,12 @@ export default function App() {
 
   return <div className={`kiosk-shell${screen === 'home' ? ' is-home' : ''}${largeText ? ' large-text' : ''}`}>
     {screen === 'home' ? <HomeScreen largeText={largeText} setLargeText={setLargeText} slow={slow} setSlow={setSlow}
-      cameraEnabled={cameraEnabled} toggleCamera={toggleCamera} microphoneToggle={microphoneToggle}
       selectDining={selectDining}
       cart={cart} clearCart={clearCart} adjustCartQuantity={adjustCartQuantity} openCheckout={openCheckout}/> : <MenuKiosk items={items} loadState={loadState} onRetry={retry}
       cart={cart} onQuantityChange={adjustCartQuantity} speak={speak} onHome={() => pressScreenControl('start_home')}
       onCheckout={() => pressScreenControl('review_order')}
       largeText={largeText} setLargeText={setLargeText} slow={slow} setSlow={setSlow}
-      speaking={speaking} stopSpeech={stopSpeech} microphoneToggle={microphoneToggle} guide={checkout || confirmHome ? null : guide}
+      speaking={speaking} stopSpeech={stopSpeech} guide={checkout || confirmHome ? null : guide}
       menuView={menuView} onCategory={showCategory} selectedItem={selectedItem} onSelectItem={chooseItem}
       onCloseItem={() => pressScreenControl('cancel_options')} onAddItem={putInCart} highlightedLine={highlightedLine}
       onClear={clearCart} optionDraft={optionDraft} setOptionDraft={setOptionDraft}/>}

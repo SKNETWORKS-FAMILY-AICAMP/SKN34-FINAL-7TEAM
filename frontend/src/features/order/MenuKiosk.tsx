@@ -100,7 +100,6 @@ type MenuProps = Omit<OptionProps, 'item' | 'onClose' | 'onAdd'> & {
   setSlow: (enabled: boolean) => void;
   speaking: boolean;
   stopSpeech: () => void;
-  microphoneToggle: ReactNode;
   menuView: MenuView;
   onCategory: (category: string) => void;
   selectedItem: MenuItem | null;
@@ -113,7 +112,7 @@ type MenuProps = Omit<OptionProps, 'item' | 'onClose' | 'onAdd'> & {
 
 export default function MenuKiosk({
   items = [], loadState, onRetry, cart = [], onQuantityChange, speak, onHome, onCheckout, largeText, setLargeText,
-  slow, setSlow, speaking, stopSpeech, microphoneToggle, guide, menuView, onCategory, selectedItem, onSelectItem, onCloseItem,
+  slow, setSlow, speaking, stopSpeech, guide, menuView, onCategory, selectedItem, onSelectItem, onCloseItem,
   onAddItem, highlightedLine, onClear, optionDraft, setOptionDraft,
 }: MenuProps) {
   const { category } = menuView;
@@ -140,7 +139,7 @@ export default function MenuKiosk({
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   const total = cart.length && cart.every((item) => isPriceKnown(item.price)) ? priceText(cart.reduce((sum, item) => sum + (item.price ?? 0) * item.quantity, 0)) : '총액 미확인';
   return <div className={`mk-page${largeText ? ' mk-large' : ''}`}>
-    <header className="mk-header"><div className="mk-header-row"><Button onClick={onHome} className="mk-home">← {CONTROL_LABELS.start_home}</Button><div className="mk-brand"><span>☕</span><strong>CAIFE</strong><small>함께 고르는 카페</small></div><div className="mk-tools"><Button aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>{largeText ? textSizeControl(largeText).label : '가가 ' + textSizeControl(largeText).label}</Button><Button aria-pressed={slow} onClick={() => setSlow(!slow)}>{slow ? '보통 속도' : '천천히 듣기'}</Button>{microphoneToggle}</div></div>
+    <header className="mk-header"><div className="mk-header-row"><Button onClick={onHome} className="mk-home">← {CONTROL_LABELS.start_home}</Button><div className="mk-brand"><span>☕</span><strong>CAIFE</strong><small>함께 고르는 카페</small></div><div className="mk-tools"><Button aria-pressed={largeText} onClick={() => setLargeText(!largeText)}>{largeText ? textSizeControl(largeText).label : '가가 ' + textSizeControl(largeText).label}</Button><Button aria-pressed={slow} onClick={() => setSlow(!slow)}>{slow ? '보통 속도' : '천천히 듣기'}</Button></div></div>
       <nav ref={tabs} className="mk-tabs" aria-label="메뉴 분류">{categories.map((item) => <Button key={item} aria-pressed={category === item} className={category === item ? 'is-active' : ''} onClick={() => onCategory(item)}>{item}</Button>)}</nav></header>
     <main className="mk-menu" ref={menuScroll}><div className="mk-menu-title"><div><h1>{category === '전체' ? '어떤 메뉴를 드실까요?' : category}</h1></div><Button className="mk-listen" disabled={loadState !== 'ready'} onClick={() => speak?.(visible.length ? `현재 페이지 메뉴입니다. ${visible.map((i) => i.name).join(', ')}.` : '표시할 메뉴가 없습니다.')}>🔊 메뉴 듣기</Button>{speaking && <Button className="mk-listen" onClick={stopSpeech}>음성 멈추기</Button>}</div>
       <div className="mk-search"><label htmlFor="mk-query">메뉴 검색</label><input type="search" id="mk-query" value={search} placeholder="메뉴 이름이나 재료를 입력하세요" onChange={(event) => { setSearch(event.target.value); setPage(1); }}/></div>

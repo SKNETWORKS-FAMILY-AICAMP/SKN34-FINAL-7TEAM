@@ -3,15 +3,6 @@ import { preferredKoreanVoice } from '../order/voiceOrder.js';
 import type { BrowserRecognition, VoicePhase } from './types';
 
 const LISTEN_WINDOW_MS = 8500;
-const MICROPHONE_SETTING = 'caife.microphone';
-
-function readMicrophoneSetting() {
-  try {
-    return window.localStorage.getItem(MICROPHONE_SETTING) !== 'off';
-  } catch {
-    return true;
-  }
-}
 
 type Input = {
   slow: boolean;
@@ -25,7 +16,6 @@ export function useVoice({ slow, canStart, onTranscript }: Input) {
   const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle');
   const [heard, setHeard] = useState('');
   const [voiceMessage, setVoiceMessage] = useState('');
-  const [microphoneEnabled, setMicrophoneEnabled] = useState(readMicrophoneSetting);
   const speechRef = useRef<SpeechSynthesisUtterance | null>(null);
   const recognitionRef = useRef<BrowserRecognition | null>(null);
   const recognitionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -57,8 +47,13 @@ export function useVoice({ slow, canStart, onTranscript }: Input) {
   };
   const speak = useCallback((message: string, afterSpeech?: (played: boolean) => void) => {
     if (recognitionRef.current) cancelRecognition();
+    if (automaticSession.current) setVoicePhase('speaking');
+    const finishSpeech = (played: boolean) => {
+      if (afterSpeech) afterSpeech(played);
+      else if (automaticSession.current) setVoicePhase('queued');
+    };
     if (!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)) {
-      afterSpeech?.(false);
+      finishSpeech(false);
       return;
     }
     cancelSpeech();
@@ -78,7 +73,7 @@ export function useVoice({ slow, canStart, onTranscript }: Input) {
       speechRef.current = null;
       setSpeaking(false);
       setAudioStatus('');
-      afterSpeech?.(true);
+      finishSpeech(true);
     };
     utterance.onerror = (event) => {
       if (speechRef.current !== utterance) return;
@@ -87,18 +82,13 @@ export function useVoice({ slow, canStart, onTranscript }: Input) {
       if (!afterSpeech && !['interrupted', 'canceled'].includes(event.error)) {
         setAudioStatus('음성 재생이 안 돼요. 화면의 글자를 확인해 주세요.');
       }
-      afterSpeech?.(false);
+      finishSpeech(false);
     };
     window.speechSynthesis.speak(utterance);
   }, [cancelRecognition, cancelSpeech, slow]);
-  const startRecognition = ({ resume = false, enabled = microphoneEnabled } = {}) => {
-    if (!enabled || recognitionRef.current || !canStart() || !Recognition) return;
+  const startRecognition = () => {
+    if (recognitionRef.current || !canStart() || !Recognition) return;
     cancelSpeech();
-    if (!resume) {
-      silenceRetries.current = 0;
-      setHeard('');
-      setVoiceMessage('');
-    }
     setVoicePhase('starting');
     const recognition = new Recognition();
     recognition.lang = 'ko-KR';
@@ -163,7 +153,7 @@ export function useVoice({ slow, canStart, onTranscript }: Input) {
   };
 
   const listenAfterReply = useEffectEvent(() => {
-    if (automaticSession.current) startRecognition({ resume: true });
+    if (automaticSession.current) startRecognition();
   });
   useEffect(() => {
     if (voicePhase === 'queued') listenAfterReply();
@@ -180,26 +170,13 @@ export function useVoice({ slow, canStart, onTranscript }: Input) {
     };
   }, []);
 
-  const toggleMicrophone = (hasPendingRequest: boolean) => {
-    const enabled = !microphoneEnabled;
-    setMicrophoneEnabled(enabled);
-    try {
-      window.localStorage.setItem(MICROPHONE_SETTING, enabled ? 'on' : 'off');
-    } catch {
-      // Keep the in-memory setting when storage is unavailable.
-    }
-    automaticSession.current = enabled;
-    if (enabled) startRecognition({ enabled });
-    else if (recognitionRef.current || !hasPendingRequest) cancelRecognition();
-  };
-
   const stopSpeech = () => {
-    stopAutomaticSession();
     cancelSpeech();
+    if (automaticSession.current && !recognitionRef.current) setVoicePhase('queued');
     setAudioStatus('음성 안내를 멈췄어요.');
   };
 
   return { speaking, audioStatus, voicePhase, setVoicePhase, heard, setHeard, voiceMessage, setVoiceMessage,
-    microphoneEnabled, toggleMicrophone, recognitionSupported: Boolean(Recognition), automaticSession,
+    recognitionSupported: Boolean(Recognition), automaticSession,
     silenceRetries, customerPresent, cancelRecognition, cancelSpeech, stopAutomaticSession, speak, stopSpeech };
 }
