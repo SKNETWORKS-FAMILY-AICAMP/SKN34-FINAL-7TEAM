@@ -54,3 +54,15 @@ data/intents/processed/
 # Local store details and generated dialogue data
 data/store/
 data/dialogue/processed/
+
+# Keep the example settings file (no secrets) in Git
+!.env.example
+# Terraform local state and variables
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+
+# Database dumps (scripts/db/backup_pg.ps1)
+backups/
+*.dump

@@ -85,6 +85,27 @@ DB 데이터는 암호화 EBS의 `/var/lib/caife/postgres`에 저장합니다. `
 
 배포가 끝나면 브라우저에서 `demo_url`을 열고 로그인합니다. 메뉴가 열리고 음성 주문부터 로컬 주문 완료까지 동작하는지 확인합니다. 다음 버전은 새 Git 아카이브를 같은 S3 경로에 올리고 `caife-deploy`를 다시 실행합니다.
 
+### 로컬 DB 이관
+
+승인 사례와 평가 기록은 로컬 PostgreSQL에만 있으므로 최초 배포 직후 한 번 옮깁니다. Qdrant는 옮기지 않고 `vector-index`가 승인 사례로 다시 만듭니다. 덤프 파일은 Git에서 제외됩니다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\db\backup_pg.ps1
+aws s3 cp backups\caife_<시각>.dump "s3://$bucket/backup/caife.dump" --region $region
+```
+
+서버에서는 `caife-deploy`가 끝난 뒤 실행합니다.
+
+```bash
+sudo -i
+source /etc/caife/deploy.env
+aws s3 cp "s3://$CAIFE_BUCKET/backup/caife.dump" /root/caife.dump --only-show-errors
+bash /opt/caife/current/infra/aws/restore_pg.sh /root/caife.dump
+rm -f /root/caife.dump
+```
+
+복원 결과에 `kiosk_runs`, `run_approvals` 건수가 출력됩니다. 리뷰 화면에서 "검색 품질 다시 계산"을 누르면 Hit@3가 서버 기준으로 다시 계산됩니다.
+
 ## 리뷰 접속과 종료
 
 리뷰가 필요할 때만 EC2 세션에서 실행합니다. 키오스크의 공개 도메인은 리뷰에 연결되지 않습니다.

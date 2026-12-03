@@ -150,7 +150,7 @@ resource "aws_iam_role_policy" "read_release" {
       {
         Effect   = "Allow"
         Action   = "s3:GetObject"
-        Resource = ["${aws_s3_bucket.releases.arn}/release/caife.tar.gz", "${aws_s3_bucket.releases.arn}/demo-data/*"]
+        Resource = ["${aws_s3_bucket.releases.arn}/release/caife.tar.gz", "${aws_s3_bucket.releases.arn}/demo-data/*", "${aws_s3_bucket.releases.arn}/backup/caife.dump"]
       },
       {
         Effect   = "Allow"
