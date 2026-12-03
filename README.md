@@ -6,6 +6,11 @@
 
 > SK네트웍스 Family AI 캠프 34기 최종 프로젝트 7팀 · [팀 제출 저장소](https://github.com/SKNETWORKS-FAMILY-AICAMP/SKN34-FINAL-7TEAM)
 
+| 구분 | 주소 |
+| --- | --- |
+| 키오스크 데모 | `<배포 URL>` (브라우저 로그인 사용자 `demo`) |
+| 운영자 리뷰 | AWS Session Manager 포트 포워딩으로 접속 (공개 주소 없음) |
+
 ## 주요 기능
 
 | 구분 | 내용 |
@@ -13,30 +18,75 @@
 | 음성·터치 주문 | 브라우저 Web Speech API(STT·TTS)로 듣고 말합니다. 음성과 터치가 같은 장바구니를 바꾸며, 큰 글씨·천천히 듣기 모드를 제공합니다. |
 | GPT 주문 판단 | 메뉴·옵션, 현재 화면과 장바구니, 매장 정보, 승인 사례를 근거로 고객 답변과 구조화된 동작(메뉴 열기, 담기·삭제·수량 변경, 재질문 등)을 생성합니다. 서버와 프론트엔드가 메뉴 ID·옵션·동작 순서를 다시 검증합니다. |
 | 접근 감지 | 카메라 영상 변화를 브라우저 안에서만 감지해 먼저 인사합니다. 영상은 저장하거나 전송하지 않습니다. |
-| 주문 완료 | 매장/포장, 일회용품, 결제수단을 고르고 서버가 주문을 저장해 번호(001부터)를 발급합니다. 같은 요청의 재시도는 같은 주문을 돌려주고, 내용이 다르면 HTTP 409입니다. |
+| 주문 완료 | 매장/포장, 일회용품, 결제수단을 고르고 서버가 주문을 저장해 번호를 발급합니다. 주문번호는 영업일마다 001부터 다시 시작합니다(매일 21시 마감 기준). |
 | 멀티에이전트 리뷰 | 질문 생성 → 행동 실행 → 평가 → 최종평가 교정 → 같은 초기 상태로 재검증 → 자동 승인 또는 감독자 검토. 에이전트별 시간·토큰·추정 비용을 기록합니다. |
 | RAG 학습 루프 | 승인된 응대 사례를 PostgreSQL에 저장하고 Qdrant 벡터 검색으로 새 주문에 참고 사례를 최대 3건 제공합니다. 모델 가중치를 바꾸지 않고도 교정 내용이 즉시 반영됩니다. |
-| RAG 성장 곡선 | 리뷰 화면의 'RAG 곡선' 탭에서 승인 사례 수에 따른 검색 품질과 응대 정확도 변화를 확인합니다. 승인 사례 100건마다 고정 발화로 자동 평가하며, 추론 강도·참고 사례 수 조건별 속도와 정확도도 비교할 수 있습니다. |
+| RAG 성장 곡선 | 리뷰 화면의 'RAG 곡선' 탭에서 질문 100건 묶음별 첫 판정 통과율, 응답 시간 중앙값, 검색 품질(Hit@3)을 한눈에 봅니다. |
 
-## 시스템 구성
+## 화면
+
+| 평가 대기와 응대 검토 | RAG 성장 곡선 |
+| --- | --- |
+| ![평가 대기 화면](docs/images/review_inbox.png) | ![RAG 곡선 탭](docs/images/review_rag_curve.png) |
+
+## 서비스 구성
 
 ```mermaid
 flowchart LR
-  U[손님] -->|음성·터치| K[키오스크<br/>React·TS·Vite]
-  K -->|/api/assistant/turn| B[FastAPI 백엔드]
+  U[손님] -->|음성·터치| GW[HTTPS 게이트웨이<br/>Caddy + 정적 키오스크]
+  GW -->|허용된 /api만| B[backend<br/>FastAPI]
   B -->|Responses API| G[GPT 6.2-sol]
-  B --> P[(PostgreSQL<br/>주문·리뷰·승인 원본)]
+  B --> P[(postgres<br/>주문·리뷰·승인 원본)]
   B -->|후보 검색| V[vector-index<br/>MiniLM 384차원]
-  V --> Q[(Qdrant<br/>caife_approved_v2)]
+  V --> Q[(qdrant<br/>승인 질문 벡터)]
   V -. 15초마다 변경 반영 .-> P
-  R[리뷰 앱<br/>멀티에이전트] --> B
+  O[운영자] -->|포트 포워딩| R[review<br/>멀티에이전트]
+  R --> B
   R --> P
-  O[운영자] --> R
 ```
 
+| 서비스 | 역할 |
+| --- | --- |
+| `postgres` | 주문·주문번호, 리뷰 실행 기록, 감독자 피드백, 승인 사례 원본 |
+| `qdrant` | 승인 질문의 384차원 벡터와 사례 ID·버전만 보관(코사인 거리) |
+| `vector-index` | 다국어 MiniLM-L12-v2(FastEmbed)로 승인 사례를 색인하고 검색 API 제공 |
+| `backend` | 메뉴·주문 API, GPT 주문 판단, 승인 사례 선택. 시작할 때 Alembic 마이그레이션 실행 |
+| `review` | 질문 생성·실행·평가·교정 에이전트와 운영자 화면(8501) |
+| `gateway` (AWS) | Caddy가 HTTPS 443으로 정적 키오스크와 허용된 API만 공개하고 브라우저 로그인을 요구 |
+| `frontend` (로컬) | Vite 개발 서버(5173) |
+
 - **주문 판단**: 메뉴가 명확하면 후보를 좁히고, 추천·복합 요청은 넓은 메뉴 범위를 전달합니다. 영업시간 같은 단순 문의는 GPT 없이 매장 자료로 바로 답합니다.
-- **승인 사례 검색**: Qdrant에서 후보 최대 15건을 찾고, 백엔드가 원본 버전·문자 유사도·장바구니와 대화 맥락으로 최대 3건을 고릅니다. 벡터 검색이 준비되지 않으면 문자 검색으로 이어가며, 취소·수정된 옛 버전은 원본 검증에서 제외합니다.
-- **분류 모델**: 문자 TF-IDF + 로지스틱 회귀 단일 의도 모델은 비교 실험과 리뷰의 재학습에 사용합니다. 실시간 복합 주문 판단은 GPT가 담당합니다.
+- **승인 사례 검색**: Qdrant에서 후보 최대 15건을 찾고, 백엔드가 원본 버전·문자 유사도·장바구니와 대화 맥락으로 최대 3건을 고릅니다. 질문과 근거가 겹치지 않는 사례(어떤 질문에나 가깝게 뜨는 허브 사례)는 차단하고, 맞는 사례가 없으면 참고 사례를 넣지 않습니다. 벡터 검색이 준비되지 않으면 문자 검색으로 이어갑니다.
+- **AWS**: 서울 리전(`ap-northeast-2`) EC2 `t3.medium` 한 대에 위 서비스를 Docker Compose로 띄우고 Terraform으로 구성합니다.
+
+## 리뷰와 RAG 평가 구조
+
+1. **질문 생성**: 질문 에이전트가 고령층의 축약·사투리·말바꿈, 주문 중 변경·취소, 매장 문의, 범위 밖 요청을 최대 8건씩 만들고, 별도 호출로 초기 장바구니와 기대 행동을 붙입니다.
+2. **실행**: 행동 에이전트가 실제 주문 처리 코드와 키오스크 상태 재현으로 응대하고, 주문 전후 상태·고객 답변·단계별 시간을 기록합니다.
+3. **평가와 교정**: 평가 에이전트가 통과·실패·검토를 판정합니다. 최종평가 에이전트가 교정안을 만들고 같은 초기 상태에서 다시 실행해 검증합니다.
+4. **승인 사례 RAG**: 검증을 통과한 사례는 자동 승인되어 PostgreSQL에 저장되고 Qdrant에 색인되어, 다음 주문부터 GPT의 참고 사례로 쓰입니다.
+5. **감독자 검토**: 실패·검토·오류는 평가 대기에 쌓입니다. 감독자는 자연어 정답을 저장하거나 실제 응대를 그대로 승인할 수 있고, 학습에 넣지 않을 사례는 '학습 제외'로 처리합니다.
+6. **유사 사례 재평가**: 감독자 정답이 저장되면 평가 대기 중 문장이 비슷한 질문(최대 5건)을 그 정답을 참고해 자동으로 다시 실행·평가합니다. 사람이 고친 내용이 비슷한 실패 사례까지 바로 해결하는지 확인할 수 있습니다.
+7. **성장 곡선**: 자동 실행 100건마다 첫 판정 통과율과 응답 시간을 갱신하고, 검색 품질(Hit@3)은 승인 사례 일부를 질문으로 떼어 두고 나머지를 쌓아 가며 계산합니다(GPT 호출 없음).
+
+## RAG 평가 결과
+
+| 지표 | 결과 |
+| --- | --- |
+| 첫 판정 통과율 | 새로 생성한 질문 1,400건(100건 묶음 14개). 초기 약 70%에서 최근 4묶음 평균 약 86%로 올랐습니다. |
+| 응답 시간 | 행동 에이전트 응답 중앙값 약 2.4초로, 승인 사례가 늘어도 느려지지 않았습니다. |
+| 검색 품질 | 승인 사례 1,097건을 참고할 때 Hit@3 93.1%(Wilson 95% 신뢰구간 약 88~96%), MRR 0.856. 평가 질문 150건 × 시드 3회 평균입니다. |
+
+- 800~1,000건 구간의 통과율 하락은 품질 저하가 아니라, 이 구간부터 9개 유형을 고르게 섞은 **유형 균형 시험**을 투입했기 때문입니다. 일반 랜덤 질문보다 어려운 유형(외국어, 알레르기, 범위 밖 요청, 미등록 옵션 등)이 많아져 일시적으로 낮아졌고, 응대 기준을 보완한 뒤 다시 회복했습니다.
+- 묶음마다 문제를 새로 만들기 때문에 한 묶음 값은 ±4%p 안팎으로 흔들립니다. 추세는 3~4묶음 평균으로 봅니다.
+
+### 기타 실험
+
+| 항목 | 결과 |
+| --- | --- |
+| 단일 의도 ML | 합성 문장 576건(학습 288·검증 144·시험 144). 로지스틱 회귀의 합성 시험 144/144, Macro F1 1.000. 별도 짧은 표현 12건에서는 7/12(정확도 58.3%)로, 실제 축약 표현에는 한계가 있어 GPT 판단을 채택했습니다. |
+| GPT 주문 로직 | 같은 5건에서 기대 상태 일치 5/5. 영업시간 문의는 GPT를 거치지 않도록 바꿔 2.99초 → 0.21초. |
+| 로컬 소형 모델 | Qwen3-0.6B LoRA(519건 학습)는 CPU 추론 중앙값 1.67초였지만 기대 주문 상태 통과 1/7건이라 운영에서 제외했습니다. |
 
 ## 기술 스택
 
@@ -46,43 +96,16 @@ flowchart LR
 | 백엔드 | Python 3.12, FastAPI, SQLAlchemy, Alembic |
 | AI | OpenAI Responses API(GPT 6.2-sol), scikit-learn, FastEmbed(paraphrase-multilingual-MiniLM-L12-v2) |
 | 데이터 | PostgreSQL, Qdrant |
-| 인프라 | Docker Compose, Terraform, AWS EC2·S3·Budgets, Caddy(HTTPS) |
+| 인프라 | Docker Compose, Terraform, AWS EC2·S3·Budgets·Systems Manager, Caddy(HTTPS) |
 
-## 실험 결과
-
-수치는 측정 시점의 스냅샷이며 범위를 넘어서 해석하지 않습니다.
-
-| 항목 | 결과 |
-| --- | --- |
-| 단일 의도 ML | 합성 문장 576건(학습 288·검증 144·시험 144). 로지스틱 회귀의 합성 시험 144/144, Macro F1 1.000. 별도 짧은 표현 12건에서는 7/12(정확도 58.3%, Macro F1 0.567)로, 실제 축약 표현에는 한계가 있어 GPT 판단을 채택했습니다. |
-| GPT 주문 로직 | 같은 5건에서 기대 상태 일치 5/5 → 5/5. 텍스트 요청부터 상태 적용까지 중앙값 3.20초 → 3.48초, 영업시간 문의 2.99초 → 0.21초. |
-| Qdrant 구축 | 12월 1일 기준 PostgreSQL 원본·색인 대상·Qdrant 포인트 각 557건. 아이스 카페라떼 샷 추가 문의에서 관련 교정 사례가 최종 참고 사례에 포함됨을 확인했습니다. |
-| RAG 검색 품질 곡선 | 승인 사례 559건 중 의도 라벨이 있는 평가 질문 60건으로, 참고 가능한 승인 사례 수를 늘려 가며 검색 Hit@3·MRR을 쟀습니다(5회 평균, GPT 호출 없음). 아래 표 참고. |
-| 로컬 소형 모델 | Qwen3-0.6B LoRA(519건 학습)는 CPU 추론 중앙값 1.67초였지만 기대 주문 상태 통과 1/7건이라 운영에서 제외했습니다. |
-| 자동 테스트 | 프론트엔드 12건, 백엔드 응대 10건, 리뷰 45건, 벡터 연동 4건. |
-
-**RAG 검색 품질 곡선** (승인 사례 수별, 평가 질문 60건 × 5회 평균)
-
-| 승인 사례 수 | 벡터+문자 Hit@3 | 벡터+문자 MRR | 문자 검색만 Hit@3 |
-| ---: | ---: | ---: | ---: |
-| 100 | 74.3% | 0.677 | 59.7% |
-| 200 | 84.7% | 0.768 | 75.3% |
-| 300 | 87.3% | 0.797 | 81.3% |
-| 400 | 89.0% | 0.807 | 81.0% |
-| 499 | 89.0% | 0.802 | 82.7% |
-
-승인 사례가 쌓일수록 검색 적중률이 오르다가 400건부터 평평해집니다. 모든 구간에서 벡터 검색을 함께 쓴 쪽이 문자 검색만 쓴 쪽보다 높습니다.
-
-이후 일부 사례가 거의 모든 질문에 가깝게 뜨는 허브 현상을 막기 위해 **근거 없는 사례 차단**을 운영 검색에 적용했습니다([이슈 #25](https://github.com/Genus-Jae/CAIFE/issues/25)). 499건 기준 Hit@3는 89.0% → 85.3%, MRR은 0.802 → 0.777로 조금 낮아졌지만, GPT가 받는 참고 사례가 깨끗해졌습니다. 예를 들어 '글씨 크게' 질문의 참고 사례가 엉뚱한 3건에서 맞는 3건으로 바뀌었고, 맞는 사례가 없으면 참고 사례를 넣지 않습니다.
-
-## 빠른 시작 (Docker)
+## 로컬 실행 (Docker)
 
 Python 3.12, Node.js 24, Docker Desktop 기준이며 명령은 저장소 루트의 Windows PowerShell 예시입니다.
 
-1. 프로젝트 루트의 `.env`에 다음 값을 설정합니다. 값은 Git·문서·스크린샷에 공유하지 않습니다.
+1. `.env.example`을 `.env`로 복사하고 값을 채웁니다. `.env`는 Git에서 제외됩니다.
    - `CAIFE_POSTGRES_ADMIN_PASSWORD`, `CAIFE_POSTGRES_PASSWORD`: 서로 다른 무작위 값
    - `OPENAI_API_KEY`: GPT 주문과 리뷰에 사용
-2. 메뉴 데이터 `data/menus/mega/mega_menu.json`, 이미지, `processed_v2` 전처리 파일을 준비합니다. 수집 데이터는 Git에 포함하지 않습니다. 준비 방법은 [메뉴 수집 가이드](scripts/mega/README.md)와 [전처리 가이드](scripts/preprocessing/README.md)를 참고하세요.
+2. 메뉴 데이터 `data/menus/mega/mega_menu.json`, 이미지, `processed_v2` 전처리 파일을 준비합니다. 준비 방법은 [메뉴 수집 가이드](scripts/mega/README.md)와 [전처리 가이드](scripts/preprocessing/README.md)를 참고하세요.
 3. 실행합니다.
 
 ```powershell
@@ -110,14 +133,17 @@ docker compose ps
 | `POST /api/assistant/turn` | 음성·텍스트 주문 판단 |
 | `POST /api/orders`, `POST /api/orders/complete` | 주문 저장, 완료와 주문번호 발급 |
 
+### 주문번호
+
+결제 완료 시 서버가 영업일별 카운터를 원자적으로 올려 001부터 번호를 발급합니다. 마감 시각(기본 21시, 한국 시간) 이후 주문은 다음 영업일로 보고 다시 001부터 셉니다. `CAIFE_ORDER_RESET_HOUR`, `CAIFE_BUSINESS_UTC_OFFSET`으로 바꿀 수 있습니다. 같은 요청 ID의 재시도는 같은 번호를 돌려주고, 내용이 다르면 HTTP 409입니다.
+
 ## 테스트
 
 ```powershell
 node --test frontend/tests/voiceOrder.test.js frontend/tests/orderAssistant.test.js frontend/tests/approachCamera.test.js
 
 $env:PYTHONPATH = 'backend'
-python -m unittest discover -s backend/tests -p test_assistant_evidence.py
-python -m unittest discover -s backend/tests -p test_vector_feedback.py
+python -m unittest discover -s backend/tests
 Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
 
 python -m unittest discover -s review_app
@@ -129,33 +155,58 @@ terraform -chdir=infra/aws test
 
 ## AWS 배포
 
-[AWS 배포 가이드](infra/aws/README.md)에 Terraform 구성과 배포 절차를 정리했습니다.
+자세한 절차는 [AWS 배포 가이드](infra/aws/README.md)에 있습니다. 요약하면 다음과 같습니다.
 
-- 서울 리전(`ap-northeast-2`) Amazon Linux 2023 EC2 한 대, 기본 `t3.medium`(PostgreSQL·Qdrant·임베딩을 함께 구동), 고정 IP, 암호화 데이터 볼륨
-- Caddy가 HTTPS 443으로 키오스크와 허용된 API만 공개합니다. 공개 SSH와 NAT Gateway는 없습니다.
-- 운영자 리뷰는 공개 주소와 분리해 Session Manager 포트 포워딩으로만 접근합니다.
-- 코드는 비공개 S3 릴리스로 전달하고, `budget_alert_email`을 지정하면 월 예산(기본 20 USD) 초과 알림을 받습니다.
+1. **인프라 생성**: `infra/aws/terraform.tfvars.example`을 복사해 `demo_domain`(배포 주소로 쓸 도메인)과 필요하면 `budget_alert_email`을 넣고 `terraform plan` → `apply`. 서울 리전 EC2 `t3.medium`, 고정 IPv4, 암호화 EBS, 비공개 S3 버킷이 만들어집니다. 월 예산(기본 20달러)을 넘으면 이메일 알림이 옵니다.
+2. **DNS 연결**: 도메인의 A 레코드를 `terraform output`의 `public_ipv4`에 연결하면 Caddy가 HTTPS 인증서를 자동 발급합니다.
+3. **코드·메뉴 전달**: `git archive`로 묶은 소스와 메뉴 자료를 S3에 올립니다.
+4. **서버 배포**: Session Manager로 EC2에 접속해 OpenAI 키와 데모 로그인 비밀번호 해시를 서버 파일에만 입력하고 `caife-deploy`를 실행합니다. 키와 비밀번호는 Git·Terraform·S3에 남기지 않습니다.
+5. **확인**: `<배포 URL>`에서 로그인 후 음성 주문부터 주문 완료까지 확인합니다. 리뷰는 필요할 때만 `review` 프로필로 띄우고 포트 포워딩으로 접속합니다.
+
+### DB 덤프와 복원
+
+승인 사례와 평가 기록은 로컬 PostgreSQL에 있으므로 최초 배포 직후 한 번 서버로 옮깁니다. Qdrant는 옮기지 않고 `vector-index`가 승인 사례로 다시 만듭니다. 덤프 파일(`backups/`)은 Git에서 제외됩니다.
+
+로컬 PC (`docker compose up` 실행 중):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\db\backup_pg.ps1
+aws s3 cp backups\caife_<시각>.dump "s3://$bucket/backup/caife.dump" --region ap-northeast-2
+```
+
+서버 (`caife-deploy` 이후):
+
+```bash
+sudo -i
+source /etc/caife/deploy.env
+aws s3 cp "s3://$CAIFE_BUCKET/backup/caife.dump" /root/caife.dump --only-show-errors
+bash /opt/caife/current/infra/aws/restore_pg.sh /root/caife.dump
+rm -f /root/caife.dump
+```
+
+복원 스크립트는 쓰기 서비스를 잠시 멈추고 덤프를 덮어쓴 뒤 `kiosk_runs`, `run_approvals` 건수를 출력하고 백엔드와 색인 서비스를 다시 띄웁니다. 리뷰 화면에서 "검색 품질 다시 계산"을 누르면 Hit@3가 서버 기준으로 다시 계산됩니다.
 
 ## 폴더 구조
 
 ```text
-frontend/src     키오스크 화면 (order: 메뉴·장바구니, checkout: 주문 확인·완료, voice: STT·TTS·접근 감지)
-backend/app      FastAPI (assistant_turn·openai_order: 주문 판단, review_feedback·vector_*: 승인 사례 검색, orders: 주문 저장)
+frontend/src        키오스크 화면 (order: 메뉴·장바구니, checkout: 주문 확인·완료, voice: STT·TTS·접근 감지)
+backend/app         FastAPI (assistant_turn·openai_order: 주문 판단, review_feedback·vector_*: 승인 사례 검색, order_storage: 주문·번호)
 backend/migrations  Alembic 스키마
-review_app       멀티에이전트 리뷰 (질문 생성·실행·평가·교정, 자동 실행, 비용 집계, RAG 곡선)
-scripts          메뉴 수집(mega), 전처리·의도 모델 학습(preprocessing), 키오스크 실행
-models           단일 의도 분류 모델과 지표
-infra/aws        Terraform, AWS Compose, Caddy, 배포 스크립트
-docs             제출 산출물 PDF
+review_app          멀티에이전트 리뷰 (질문 생성·실행·평가·교정, 유사 사례 재평가, 비용 집계, RAG 곡선)
+scripts             메뉴 수집(mega), 전처리·의도 모델 학습(preprocessing), DB 백업(db), 키오스크 실행
+models              단일 의도 분류 모델과 지표
+infra/aws           Terraform, AWS Compose, Caddy, 배포·복원 스크립트
+docs                제출 산출물 PDF와 README 이미지
 ```
 
 ## 한계와 향후 과제
 
 - 실제 PG 결제, 카드 승인, POS·영수증 프린터 연동은 구현하지 않은 데모 흐름입니다.
-- 음성 인식은 브라우저 Web Speech API에 의존하므로 브라우저와 네트워크 환경에 따라 품질이 달라집니다.
-- RAG 성장 곡선은 검색 품질(Hit@3·MRR) 기준입니다. 400건 이후 정체됩니다. 허브 현상은 근거 없는 사례 차단으로 줄였지만 그만큼 적중률이 조금 낮아졌으며(Hit@3 85.3%), 임베딩 모델 교체로 적중률과 정확성을 함께 높이는 것이 다음 과제입니다.
-- 참고 사례가 최종 주문 정확도와 응답 속도를 얼마나 바꾸는지는 평가 문항을 늘려 추가로 검증할 과제입니다.
-- GPT API 호출 비용과 응답 지연이 있습니다. 추론 강도·참고 사례 수 조절과 소형 모델 파인튜닝은 제출 이후 고도화 항목입니다.
+- 음성 인식은 브라우저 Web Speech API에 의존하므로 브라우저와 마이크 환경에 따라 품질이 달라집니다.
+- 첫 판정 통과율은 GPT 평가 에이전트의 판정이므로, 감독자 표본 검수로 판정 신뢰도를 함께 관리해야 합니다.
+- 검색은 다국어 MiniLM 임베딩과 허브 사례 차단 규칙에 기대고 있어, 더 큰 임베딩 모델로 교체하는 것이 다음 개선 과제입니다.
+- GPT API 호출 비용과 응답 지연이 있습니다. 소형 모델 파인튜닝은 제출 이후 고도화 항목입니다.
+- EC2 한 대 구성이라 장애 시 서비스가 일시 중단될 수 있습니다.
 
 ## 산출물
 
