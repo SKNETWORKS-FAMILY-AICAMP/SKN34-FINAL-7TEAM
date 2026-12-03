@@ -200,3 +200,20 @@
   .mk-page { height: auto; min-height: 100dvh; overflow: visible; }
   .mk-menu { flex: 1 0 auto; overflow: visible; min-height: 220px; }
 }
+
+@media (max-height: 760px) {
+  .mk-tabs button { min-height: 48px; padding-block: 8px; }
+  .mk-menu { padding-block: 10px; }
+  .mk-menu-title h1 { margin: 0; }
+  .mk-search { margin: 8px 0 6px; }
+  .mk-search input { min-height: 44px; padding-block: 7px; }
+  .mk-results { margin: 5px 0 8px; }
+}
+
+@media (min-width: 600px) and (max-width: 820px) and (max-height: 760px) {
+  .mk-header-row { grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; padding-inline: 12px; }
+  .mk-brand { justify-self: start; }
+  .mk-brand small { display: none; }
+  .mk-tools { grid-column: auto; flex-wrap: nowrap; }
+  .mk-tools button { flex: 0 0 auto; padding-inline: 8px; white-space: nowrap; }
+}
