@@ -110,6 +110,22 @@ class FeedbackTest(unittest.TestCase):
             batch=rag_curve.batches(1)
             self.assertEqual((batch["total"],batch["batches"][0]["passed"],batch["batches"][0]["state_match"]),(1,1,1))
             self.assertIn("median_ms", batch["batches"][0])
+            self.assertIn("topics", batch)
+            self.assertEqual(batch["events"], [])
+            self.assertIn("p25_ms", batch["batches"][0])
+            self.assertEqual([e["at"] for e in rag_curve.events()], [e["at"] for e in rag_curve.DEFAULT_EVENTS])
+            added = rag_curve.add_event("평가 기준 보완", "응대")
+            self.assertIn({"at": 2, "kind": "응대", "label": "평가 기준 보완"}, added)
+            rag_curve.add_event("사례 정리", "응대")
+            self.assertEqual([e["label"] for e in rag_curve.events() if e["at"] == 2], ["평가 기준 보완 · 사례 정리"])
+            self.assertEqual(rag_curve.batches(1)["events"], [])
+            rag_curve.add_event("첫 질문부터", "시험", at=1)
+            self.assertEqual([e["at"] for e in rag_curve.batches(1)["events"]], [1])
+            self.assertNotIn("curve:events", [p.get("id") for p in rag_curve.points()])
+            with self.assertRaises(ValueError):
+                rag_curve.add_event("", "응대")
+            rag_curve.remove_event(0)
+            self.assertNotIn(1, [e["at"] for e in rag_curve.events()])
 
     def test_approval_picks_similar_pending_questions_for_reevaluation(self):
         similar, other = uuid4(), uuid4()
@@ -118,9 +134,29 @@ class FeedbackTest(unittest.TestCase):
                 con.execute("INSERT INTO kiosk_runs(id,kind,text,status,detail) VALUES (?,?,?,?,?)",
                             (str(rid), "quantity", text, "검토", review.encode({**self.spec, "before": self.prepared["before"]})))
         self.assertEqual(review.similar_pending(self.rid), [str(similar)])
-        with patch.object(review, "execute_case") as rerun:
+        with patch.object(review, "execute_case", return_value={"status": "통과"}) as rerun:
             review.reevaluate([str(similar)])
         self.assertEqual(str(rerun.call_args.args[0].parent), str(similar))
+        self.assertEqual(review.similar_status(), {"running": False, "total": 1, "done": 1, "passed": 1})
+        with patch.object(review, "execute_case", return_value={"status": "통과"}):
+            review.reevaluate([str(similar)], str(self.rid), {str(similar): 0.5})
+        with closing(review.db()) as con:
+            link = json.loads(con.execute("SELECT detail FROM kiosk_runs WHERE id=?", (str(similar),)).fetchone()[0])["similar_link"]
+            back = json.loads(con.execute("SELECT detail FROM kiosk_runs WHERE id=?", (str(self.rid),)).fetchone()[0])["similar_reevaluated"]
+        self.assertEqual((link["source"], link["status"], link["score"]), (str(self.rid), "통과", 0.5))
+        self.assertEqual([(x["id"], x["status"]) for x in back], [(str(similar), "통과")])
+        listed = review.dashboard(view="평가 대기", result="유사 재평가")["runs"]
+        self.assertTrue({r["id"] for r in listed} <= {str(similar), str(self.rid)})
+
+    def test_exclude_examples_removes_approved_case_from_rag(self):
+        with patch.object(review,"agent",return_value={"verdict":"통과","reason":"검증"}):
+            review.approve(self.rid,review.Approval(kind="quantity",quantity=1,feedback="최종 수량"))
+        self.assertEqual(len(read_approved()),1)
+        self.assertEqual(review.exclude_examples(review.Exclusion(ids=[self.rid],feedback="외부 해결책 안내"))["removed"],1)
+        import rag_curve
+        self.assertTrue(any(e["label"]=="학습 제외 1건 (외부 해결책 안내)" for e in rag_curve.events()))
+        self.assertEqual(read_approved(),[])
+        self.assertEqual(review.exclude_examples(review.Exclusion(ids=[self.rid]))["removed"],0)
 
     def test_retrieval_curve_is_computed_once_and_served_from_cache(self):
         import rag_curve

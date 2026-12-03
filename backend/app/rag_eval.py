@@ -46,19 +46,36 @@ def ranked_ids(query, pool, vectors, dense):
     return ids
 
 
+def wilson(p, n, z=1.96):
+    """이항 비율 p(표본 n)의 Wilson 점수 구간."""
+    if n <= 0:
+        return 0.0, 1.0
+    denom = 1 + z * z / n
+    center = (p + z * z / (2 * n)) / denom
+    half = z * (p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5 / denom
+    return max(0.0, center - half), min(1.0, center + half)
+
+
 def metrics(queries, pool, vectors, dense):
+    """질문별 순위 결과로 Hit@1·Hit@2·Hit@3, MRR, Precision@3과 의도별 Hit@3을 계산한다."""
     by_id = {r["id"]: r for r in pool}
-    hits, rr, precision = [], [], []
+    hits, rr, precision = {1: [], 2: [], 3: []}, [], []
+    by_intent = {}
     for q in queries:
         own = review_feedback.normalized(q["text"])
         # 같은 문장을 다른 장바구니 상태로 승인한 사례는 정답 유출이므로 제외한다.
         candidates = [r for r in pool if review_feedback.normalized(r["text"]) != own]
         ids = ranked_ids(q, candidates, vectors, dense)
         good = [label(by_id[i]) == label(q) for i in ids[:TOP_K]]
-        hits.append(any(good))
+        for k in hits:
+            hits[k].append(any(good[:k]))
         rr.append(next((1 / (n + 1) for n, ok in enumerate(good) if ok), 0))
         precision.append(sum(good) / TOP_K)
-    return statistics.mean(hits), statistics.mean(rr), statistics.mean(precision)
+        by_intent.setdefault(label(q), []).append(any(good))
+    return {"hit_at_1": statistics.mean(hits[1]), "hit_at_2": statistics.mean(hits[2]),
+            "hit_at_3": statistics.mean(hits[3]), "mrr": statistics.mean(rr),
+            "precision_at_3": statistics.mean(precision),
+            "intents": {k: (sum(v), len(v)) for k, v in by_intent.items()}}
 
 
 def evaluate(rows, encoder, sizes="every100", test_ratio=0.2, seeds=5, center=False):
@@ -91,9 +108,24 @@ def evaluate(rows, encoder, sizes="every100", test_ratio=0.2, seeds=5, center=Fa
 
     table = []
     for (n, dense), runs in sorted(results.items()):
-        hit, mrr, prec = (statistics.mean(x) for x in zip(*runs))
-        table.append({"approved": n, "retrieval": "벡터+문자" if dense else "문자만",
-                      "hit_at_3": round(hit, 3), "mrr": round(mrr, 3), "precision_at_3": round(prec, 3)})
+        row = {"approved": n, "retrieval": "벡터+문자" if dense else "문자만"}
+        for key in ("hit_at_1", "hit_at_2", "hit_at_3", "mrr", "precision_at_3"):
+            values = [r[key] for r in runs]
+            row[key] = round(statistics.mean(values), 3)
+        hit3 = [r["hit_at_3"] for r in runs]
+        p = statistics.mean(hit3)
+        # 시드마다 평가 질문 test_size건: 이항 비율의 95% Wilson 구간을 계산하고, 시드 간 최소·최대도 함께 둔다.
+        lo, hi = wilson(p, test_size)
+        row.update({"hit_at_3_ci": [round(lo, 3), round(hi, 3)],
+                    "hit_at_3_seed_range": [round(min(hit3), 3), round(max(hit3), 3)]})
+        intents = {}
+        for r in runs:
+            for name, (hit, count) in r["intents"].items():
+                cell = intents.setdefault(name, [0, 0])
+                cell[0] += hit
+                cell[1] += count
+        row["intents"] = {k: {"hit_at_3": round(h / c, 3), "count": c} for k, (h, c) in sorted(intents.items())}
+        table.append(row)
     meta = {"approved_total": len(rows), "labeled": len(labeled), "test_per_seed": test_size,
             "seeds": seeds, "model": MODEL, "center": center}
     return {"meta": meta, "table": table}

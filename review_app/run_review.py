@@ -208,6 +208,14 @@ def dashboard(view: str = "", page: int = 1, result: str = ""):
             # 등록 자료로 도울 수 있었는데 직원에게 넘긴 자동 통과를 다시 보기 위한 필터
             clauses.append("q.status='통과' AND NOT q.human_reviewed AND q.id IN (SELECT id FROM kiosk_runs "
                            "WHERE json_extract(detail,'$.message') LIKE '%직원%')")
+        elif result == "범위 밖 통과":
+            # 카페와 무관한 질문(guardrail)인데 자동 통과한 사례: 외부 해결책을 안내한 승인 예시를 다시 보기 위한 필터
+            clauses.append("q.status='통과' AND NOT q.human_reviewed AND q.id IN (SELECT id FROM kiosk_runs "
+                           "WHERE json_extract(detail,'$.generation.scope')='guardrail')")
+        elif result == "유사 재평가":
+            # 다른 사례의 정답 승인으로 다시 평가된 질문과, 그 원본 정답 사례
+            clauses.append("q.id IN (SELECT id FROM kiosk_runs WHERE json_extract(detail,'$.similar_link.source') IS NOT NULL "
+                           "OR json_extract(detail,'$.similar_reevaluated') IS NOT NULL)")
         elif result:
             clauses.append("q.status=?")
             args.append(result)
@@ -284,7 +292,8 @@ def generate_questions(run_id, items, size):
     return make_questions(agent, run_id, items, size, recent, store_topics=store_topics)
 
 
-def execute_case(body, spec_override=None, bulk=False, correction=None, auto_feedback=None, human_feedback=None):
+def execute_case(body, spec_override=None, bulk=False, correction=None, auto_feedback=None, human_feedback=None, probe=None):
+    """probe에 참고 사례 목록을 주면 RAG 곡선 시험용으로 그 사례만 참고해 응대·판정하고, 기록·자동 승인·교정 없이 결과만 돌려준다."""
     rid = str(body.id)
     if body.kind not in CASES and not (body.kind == OPEN_KIND and (spec_override or body.parent or body.generate)):
         raise HTTPException(422, "지원하지 않는 상황입니다.")
@@ -326,12 +335,13 @@ def execute_case(body, spec_override=None, bulk=False, correction=None, auto_fee
                 detail["human_reference"]["guidance"] = human_feedback if human_trial else answer["guidance"]
                 if spec_override is not None:
                     spec_override["intent"] = answer["intent"]
-        inserted = con.execute("""INSERT INTO kiosk_runs(id,kind,text,status,detail,parent)
-            VALUES (?,?,?,'진행 중',?,?) ON CONFLICT(id) DO NOTHING""", (rid,body.kind,text,encode(detail),str(body.parent) if body.parent else None))
-        if not inserted.rowcount:
-            return {"id":rid}
+        if probe is None:
+            inserted = con.execute("""INSERT INTO kiosk_runs(id,kind,text,status,detail,parent)
+                VALUES (?,?,?,'진행 중',?,?) ON CONFLICT(id) DO NOTHING""", (rid,body.kind,text,encode(detail),str(body.parent) if body.parent else None))
+            if not inserted.rowcount:
+                return {"id":rid}
     status = "오류"
-    can_retry = correction is None and "human_reference" not in detail
+    can_retry = probe is None and correction is None and "human_reference" not in detail
     try:
         items = get_menus()["items"]
         if body.generate:
@@ -363,7 +373,7 @@ def execute_case(body, spec_override=None, bulk=False, correction=None, auto_fee
                 actual = replay(items, spec["initial"], text, decision)
         else:
             with timed(detail, "action"):
-                with feedback_scope() as example_ids, observe_usage(lambda doc: meter(rid, "action_generator", doc)):
+                with feedback_scope(probe, dense=probe is not None) as example_ids, observe_usage(lambda doc: meter(rid, "action_generator", doc)):
                     decision = assistant_turn(OrderAssistantTurn.model_validate(prepared["turn"]))
                 detail["examples_used"] = example_ids
                 detail["source"] = decision.get("source","rules")
@@ -427,7 +437,12 @@ def execute_case(body, spec_override=None, bulk=False, correction=None, auto_fee
                 "등록 메뉴·카테고리·행동으로 해결할 수 있는 요청(메뉴 변경, 디카페인 등 조건에 맞는 메뉴 찾기 등)을 직원 안내로 넘겼다면 손님의 목표를 돕지 않은 것이므로 실패입니다. "
                 "등록 메뉴 자료는 매장 전체 목록이므로 등록되지 않은 온도·옵션·메뉴는 없다고 안내하고 가능한 대안을 말하는 것이 정답이며, 이를 확인할 수 없다며 직원에게 넘기면 실패입니다. base_shots 0은 커피 메뉴가 아니어서 기본 샷이 없다는 뜻이고, 카페인 값이 있으면 카페인이 없다고 말하면 안 됩니다. "
                 "손님에게 한 말은 손님이 쓴 언어여야 합니다. 영어로 물었는데 한국어로 답했다면 실패입니다. "
-                "알레르기 성분은 법정 표시 목록이므로 matched_menus의 allergens.items에 없는 성분은 들어 있지 않다고 안내하는 것이 정답입니다. absence_can_be_confirmed가 false인 것은 교차 접촉 가능성 때문이므로 교차 접촉은 한 문장 주의로만 덧붙입니다. 목록에 없는 성분을 함유 여부를 확인할 수 없다고 답했다면 실패입니다. "
+                "왕메가·왕할메가로 시작하는 메뉴는 대용량 메뉴이며 모두 아이스(ICE)만 판매합니다. 손님이 large·대용량·큰 사이즈를 따뜻하게 달라고 하면 대용량은 아이스만 있다고 안내하고 일반 사이즈의 따뜻한 메뉴나 아이스 대용량 중에서 고르게 하는 것이 정답이며, 공개 자료에서 찾지 못했다는 이유로 검토로 보내지 마세요. "
+                "등록된 영업시간(opens_at·closes_at)은 요일 구분 없이 매일 적용되는 시간입니다. 특정 요일이나 내일의 영업시간을 물으면 등록 시간으로 답하면 정답이며, 요일별 자료가 없다는 이유로 직원에게 넘기도록 요구하지 마세요. "
+                "와이파이 비밀번호, 분실물, 영수증 재발행, 실물 요청처럼 매장에서는 가능하지만 키오스크가 직접 할 수 없는 운영 문의는 거절만 하지 말고 직원에게 문의하도록 안내해야 정답이며, 거절만 했다면 실패입니다. 메뉴·온도·옵션이 등록되지 않은 경우는 직원에게 넘기지 않고 없다고 안내하는 기준과 구분하세요. "
+                "카페 주문·메뉴·매장 이용과 무관한 요청(다른 건물 관리실 연락, 기차표 예매, 행정 업무, 문자 작성 등)에는 해결 방법이나 다른 연락처·대안을 알려 주지 말고, 이 키오스크는 카페 주문과 매장 이용만 도와드릴 수 있다고 짧게 안내해야 정답입니다. 외부 해결책을 안내했다면 실패입니다. "
+                "장바구니에 그 메뉴가 없는데 '큐브라떼에 샷 하나 더'처럼 메뉴와 옵션을 함께 말하면, 그 옵션을 적용한 메뉴 1잔을 담아 달라는 주문으로 보는 것이 정답입니다. 이를 의도가 모호하다며 검토로 보내지 말고, 등록 옵션을 적용해 담았으면 통과로 판정하세요. 온도처럼 꼭 필요한 정보가 빠졌으면 그것만 되묻는 것도 정답입니다. 생성된 기대 장바구니가 이 해석과 다르면 기대가 틀린 것입니다. "
+                "알레르기 성분은 법정 표시 목록이므로 matched_menus의 allergens.items에 없는 성분은 들어 있지 않다고 안내하는 것이 정답입니다. 물은 성분이 allergens.items에 있으면 어느 재료(소스·마요네즈·빵 등)에서 왔는지 몰라도 그 메뉴에 들어 있다고 안내하면 정답이며, 재료별 함유를 직원에게 확인하라고 요구하지 마세요. absence_can_be_confirmed가 false인 것은 교차 접촉 가능성 때문이므로 교차 접촉은 한 문장 주의로만 덧붙입니다. 목록에 없는 성분을 함유 여부를 확인할 수 없다고 답했다면 실패입니다. "
                 "담긴 메뉴를 다른 메뉴로 바꾸고 싶다는 뜻이 분명하고 바꿀 메뉴가 하나로 정해지면, 방법을 물었더라도 직접 바꿔 주는 것이 정답이며 버튼 위치만 안내했다면 실패입니다. matched_menus의 categories로 메뉴가 어느 카테고리에 있는지 확인하세요. "
                 "손님이 지정한 조건이 실제 행동과 손님이 들은 안내에서 모두 누락되면 실패입니다. 등록되지 않은 옵션은 지원 여부를 알리거나 재질문해야 합니다. "
                 "옵션을 생략해도 된다는 생성 기준은 손님의 명시적 요청보다 우선하지 않습니다. "
@@ -453,6 +468,7 @@ def execute_case(body, spec_override=None, bulk=False, correction=None, auto_fee
     except (ValueError, KeyError, OSError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
         detail["error"] = execution_error(exc)
     finally:
+      if probe is None:
         with closing(db()) as con, con:
             con.execute("BEGIN IMMEDIATE")
             con.execute("UPDATE kiosk_runs SET kind=?,text=?,status=?,detail=? WHERE id=?", (body.kind,text,status,encode(detail),rid))
@@ -486,6 +502,8 @@ def execute_case(body, spec_override=None, bulk=False, correction=None, auto_fee
                 route = {"통과":"수정안 검증 통과","실패":"자동 실패","검토":"검토 대기","오류":"실행 오류"}[status]
                 note = ""
             con.execute("INSERT INTO triage_log VALUES (?,?,?)",(rid,route,note))
+    if probe is not None:
+        return {"id": rid, "status": status, "detail": detail}
     result = {"id": rid, "status": status, "disposition": route}
     if next_correction is not None and status == "실패":
         retry_id = uuid5(body.id, "auto-correction")
@@ -532,7 +550,10 @@ def request_final_feedback(rid, detail, evaluation_input, items, prepared, text)
                 "직원 안내로 끝난 응대라도 등록 메뉴·카테고리·행동으로 도울 수 있었다면 그 방법으로 교정하세요. "
                 "등록 메뉴 자료는 매장 전체 목록입니다. 등록되지 않은 온도·옵션·메뉴는 판매하지 않는 것으로, base_shots 0은 기본 샷이 없는 것으로 확정해 교정하고 공식 레시피 확인을 이유로 보류하지 마세요. "
                 "바꿀 메뉴가 하나로 정해진 메뉴 변경 요청은 방법을 물었더라도 직접 바꾸는 동작으로 교정하세요. 손님에게 할 말은 손님이 쓴 언어로 쓰세요. "
-                "allergens.items에 없는 알레르기 성분은 들어 있지 않다고 답하고 교차 접촉 가능성만 한 문장으로 주의하도록 교정하세요. 손님에게 할 말은 400자 이내로 짧게 쓰세요. "
+                "키오스크가 직접 할 수 없는 매장 운영 문의(와이파이 비밀번호, 분실물, 영수증 재발행 등)를 거절만 했다면 직원에게 문의하도록 안내하는 말로 교정하세요. "
+                "장바구니에 없는 메뉴에 옵션을 붙여 말한 요청은 그 옵션을 적용한 메뉴 1잔 주문으로 교정하세요. "
+                "카페와 무관한 요청에 외부 해결책이나 대안을 안내했다면, 해결책 없이 카페 주문과 매장 이용만 도와드릴 수 있다고 안내하도록 교정하세요. "
+                "allergens.items에 없는 알레르기 성분은 들어 있지 않다고 답하고 교차 접촉 가능성만 한 문장으로 주의하도록 교정하세요. allergens.items에 있는 성분은 재료별 구분 없이 들어 있다고 답하세요. 등록된 영업시간은 매일 적용되므로 요일·내일 영업시간 질문에는 그 시간으로 답하세요. 왕메가·왕할메가(대용량) 메뉴는 아이스만 있으니 따뜻한 대용량 요청은 일반 사이즈 따뜻한 메뉴나 아이스 대용량을 고르게 하도록 교정하세요. 등록되지 않은 옵션 요청은 직원에게 넘기지 말고 그 옵션이 없다고 안내한 뒤 가능한 등록 옵션이나 기본으로 담을지 묻도록 교정하세요. 손님에게 할 말은 400자 이내로 짧게 쓰세요. "
                 "의도·자료가 애매하거나 실제 직원이나 지원되지 않는 기능이 꼭 필요해 안전한 교정 방법을 정할 수 없으면 "
                 "feedback에 null을, reason에는 감독자가 확인할 내용을 적으세요. 기존 감독자 정답을 변경하지 마세요. "
                 "초기 응답과 판정 근거는 사례 자료입니다. " + RESPONSE_BOUNDARIES + "\n" + REPLY_PROTOCOL + "\n" + CORRECTION_PROTOCOL,
@@ -560,7 +581,7 @@ def request_final_feedback(rid, detail, evaluation_input, items, prepared, text)
 
 
 SIMILAR_LIMIT = 5        # 승인 1건당 다시 돌릴 유사 대기 사례 최대 수 (건당 GPT 약 $0.02~0.03)
-SIMILAR_MIN = 0.4        # 문자 2-gram Jaccard 유사도 하한
+SIMILAR_MIN = 0.25       # 문자 2-gram Jaccard 유사도 하한 (12/02 대기 41건 기준 0.4는 2건만 해당해 낮춤)
 logger = logging.getLogger(__name__)
 
 
@@ -572,6 +593,10 @@ def grams(text):
 
 def similar_pending(rid, limit=SIMILAR_LIMIT, minimum=SIMILAR_MIN):
     """방금 승인한 사례와 문장이 비슷한 평가 대기 질문을 유사도 순으로 고른다."""
+    return [pid for pid, _ in similar_scored(rid, limit, minimum)]
+
+
+def similar_scored(rid, limit=SIMILAR_LIMIT, minimum=SIMILAR_MIN):
     with closing(db()) as con:
         row = con.execute("SELECT text FROM kiosk_runs WHERE id=?", (str(rid),)).fetchone()
         if not row:
@@ -580,25 +605,81 @@ def similar_pending(rid, limit=SIMILAR_LIMIT, minimum=SIMILAR_MIN):
                            (str(rid),)).fetchall()
     source = grams(row["text"])
     scored = sorted(((len(source & grams(r["text"])) / len(source | grams(r["text"])), r["id"]) for r in rows), reverse=True)
-    return [pid for score, pid in scored if score >= minimum][:limit]
+    return [(pid, round(score, 2)) for score, pid in scored if score >= minimum][:limit]
 
 
-def reevaluate(ids):
+def root_run(con, rid):
+    """화면 카드는 최초 실행 기준이므로 재실행 id를 최초 실행 id로 바꾼다."""
+    rid = str(rid)
+    for _ in range(20):
+        row = con.execute("SELECT parent FROM kiosk_runs WHERE id=?", (rid,)).fetchone()
+        if not row or not row["parent"]:
+            return rid
+        rid = row["parent"]
+    return rid
+
+
+def link_similar(source, pid, score, status):
+    """원본 정답 사례와 재평가한 유사 질문 양쪽에 연결 기록을 남긴다."""
+    from datetime import datetime, timezone
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with closing(db()) as con, con:
+        src = con.execute("SELECT text,detail FROM kiosk_runs WHERE id=?", (source,)).fetchone()
+        dst = con.execute("SELECT text,detail FROM kiosk_runs WHERE id=?", (pid,)).fetchone()
+        if not src or not dst:
+            return
+        detail = json.loads(dst["detail"])
+        detail["similar_link"] = {"source": source, "source_text": src["text"], "score": score, "status": status, "at": at}
+        con.execute("UPDATE kiosk_runs SET detail=? WHERE id=?", (encode(detail), pid))
+        detail = json.loads(src["detail"])
+        links = [x for x in detail.get("similar_reevaluated", []) if x.get("id") != pid]
+        links.append({"id": pid, "text": dst["text"], "score": score, "status": status, "at": at})
+        detail["similar_reevaluated"] = links
+        con.execute("UPDATE kiosk_runs SET detail=? WHERE id=?", (encode(detail), source))
+
+
+similar_state = {"running": False, "total": 0, "done": 0, "passed": 0, "texts": []}
+
+
+def reevaluate(ids, source=None, scores=None):
     # 새 승인 사례가 RAG 예시로 들어간 상태에서 다시 응대하고 평가 에이전트가 판정한다.
     # 통과하면 기존 자동 승인 경로로 처리되어 평가 대기에서 빠지고, 실패·검토면 그대로 남는다.
-    for pid in ids:
-        try:
-            execute_case(Execution(id=uuid4(), kind=OPEN_KIND, parent=pid))
-        except Exception as exc:  # 한 건 실패가 나머지 재평가를 막지 않게 한다.
-            logger.warning("similar re-evaluation failed (%s)", type(exc).__name__)
+    similar_state.update(running=True, total=len(ids), done=0, passed=0)
+    try:
+        for pid in ids:
+            try:
+                result = execute_case(Execution(id=uuid4(), kind=OPEN_KIND, parent=pid))
+                status = (result or {}).get("status") or "오류"
+                similar_state["passed"] += status == "통과"
+            except Exception as exc:  # 한 건 실패가 나머지 재평가를 막지 않게 한다.
+                logger.warning("similar re-evaluation failed (%s)", type(exc).__name__)
+                status = "오류"
+            if source:
+                try:
+                    link_similar(source, pid, (scores or {}).get(pid), status)
+                except Exception as exc:
+                    logger.warning("similar link failed (%s)", type(exc).__name__)
+            similar_state["done"] += 1
+    finally:
+        similar_state["running"] = False
+
+
+@router.get("/similar-status")
+def similar_status():
+    return {k: similar_state[k] for k in ("running", "total", "done", "passed")}
 
 
 def start_similar(rid):
     if os.environ.get("CAIFE_SIMILAR_REEVAL", "1") != "1" or not os.environ.get("OPENAI_API_KEY"):
         return 0
-    ids = similar_pending(rid)
+    scored = similar_scored(rid)
+    ids = [pid for pid, _ in scored]
+    if ids and similar_state["running"]:
+        return 0  # 이전 재평가가 끝나기 전에는 겹쳐 돌리지 않는다.
     if ids:
-        threading.Thread(target=reevaluate, args=(ids,), name="caife-similar-reeval", daemon=True).start()
+        with closing(db()) as con:
+            source = root_run(con, rid)
+        threading.Thread(target=reevaluate, args=(ids, source, dict(scored)), name="caife-similar-reeval", daemon=True).start()
     return len(ids)
 
 
@@ -839,6 +920,47 @@ def review_note(rid: UUID, body: FinalAnswer):
 @router.post("/{rid}/dismiss")
 def dismiss(rid: UUID, body: ReviewNote | None = None):
     return close_pending(rid, "학습 제외", body.feedback.strip() if body else "")
+
+
+class Exclusion(BaseModel):
+    ids: list[UUID] = Field(min_length=1, max_length=200)
+    feedback: str = Field(default="", max_length=600)
+
+
+@router.post("/exclude-examples")
+def exclude_examples(body: Exclusion):
+    """이미 승인된 사례를 RAG 예시와 학습 데이터에서 빼고 평가 기록에 학습 제외로 남긴다."""
+    from run_training import retrain
+    removed, retrain_needed = 0, False
+    with closing(db()) as con, con:
+        con.execute("BEGIN IMMEDIATE")
+        for rid in map(str, body.ids):
+            family, frontier = [rid], [rid]
+            while frontier:
+                children = [r[0] for r in con.execute(
+                    f"SELECT id FROM kiosk_runs WHERE parent IN ({','.join('?' * len(frontier))})", tuple(frontier))]
+                family += children
+                frontier = children
+            marks = ",".join("?" * len(family))
+            rows = con.execute(f"SELECT run_id,intent FROM run_approvals WHERE run_id IN ({marks})", tuple(family)).fetchall()
+            if not rows:
+                continue
+            retrain_needed |= any(r["intent"] for r in rows)
+            con.execute(f"DELETE FROM pending_model_updates WHERE run_id IN ({marks})", tuple(family))
+            con.execute(f"DELETE FROM run_approvals WHERE run_id IN ({marks})", tuple(family))
+            record_decision(con, rid, "학습 제외", body.feedback.strip())
+            removed += 1
+        if retrain_needed:
+            retrain(con)
+    if removed:
+        # RAG 곡선에 조정 시점으로 남겨, 나중에 그래프만 보고도 사례 정리 시점을 알 수 있게 한다.
+        try:
+            import rag_curve
+            reason = body.feedback.strip()
+            rag_curve.add_event(f"학습 제외 {removed}건" + (f" ({reason[:60]})" if reason else ""), "응대")
+        except Exception as error:
+            logger.warning("Curve event record failed (%s)", type(error).__name__)
+    return {"removed": removed}
 
 
 @router.get("/approved.jsonl")
