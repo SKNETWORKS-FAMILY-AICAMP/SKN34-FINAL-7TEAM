@@ -10,11 +10,12 @@ variable "aws_region" {
 }
 
 variable "demo_domain" {
-  description = "Public DNS hostname for HTTPS, without a scheme, port or path."
+  description = "Optional public DNS hostname. Leave empty to use the instance Elastic IP over HTTPS."
   type        = string
+  default     = ""
 
   validation {
-    condition = (
+    condition = var.demo_domain == "" || (
       length(var.demo_domain) <= 253 &&
       can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.demo_domain))
     )

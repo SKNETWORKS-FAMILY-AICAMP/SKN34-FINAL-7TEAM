@@ -1,5 +1,6 @@
 aws_region  = "ap-northeast-2"
-demo_domain = "demo.example.com"
+# Set an optional hostname to use DNS. The default uses the Elastic IP.
+demo_domain = ""
 
 # t3.small(2 GiB)은 서버 이미지 빌드와 임베딩 서비스에 메모리가 부족할 수 있습니다.
 instance_type = "t3.medium"

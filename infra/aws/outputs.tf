@@ -4,13 +4,13 @@ output "instance_id" {
 }
 
 output "public_ipv4" {
-  description = "Create a DNS A record for demo_domain pointing to this address."
+  description = "Public IPv4 used directly or as the target of the optional DNS A record."
   value       = aws_eip.web.public_ip
 }
 
 output "demo_url" {
-  description = "Kiosk URL after the DNS record and app deployment are ready."
-  value       = "https://${var.demo_domain}"
+  description = "Kiosk URL after app deployment and TLS issuance."
+  value       = "https://${local.demo_host}"
 }
 
 output "release_bucket" {

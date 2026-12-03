@@ -2,11 +2,14 @@
 	admin off
 	persist_config off
 	auto_https disable_redirects
+	default_sni {$CAIFE_DOMAIN}
 }
 
 {$CAIFE_DOMAIN} {
 	tls {
 		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
 			disable_http_challenge
 		}
 	}

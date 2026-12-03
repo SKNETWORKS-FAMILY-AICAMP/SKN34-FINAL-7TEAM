@@ -5,12 +5,12 @@
 ## 준비
 
 - AWS CLI에 로그인하고 EC2, VPC, EBS, S3, IAM 역할을 생성할 권한을 확인합니다. 예산 알림을 쓰면 AWS Budgets 권한도 필요합니다. Session Manager로 접속할 운영자 권한도 필요합니다.
-- 사용할 공개 DNS 도메인이나 서브도메인 하나를 준비합니다. 기본 설정은 해당 이름으로 HTTPS 인증서를 발급합니다.
+- 도메인이 없으면 고정 IPv4로 접속합니다. Caddy가 Let’s Encrypt 단기 인증서를 발급하고 갱신합니다.
 - 권한이 있는 메뉴 자료와 로컬 시연에 사용할 OpenAI API 키를 준비합니다.
 
 ## 1. 인프라 계획 검토
 
-프로젝트 루트에서 실행합니다. 예시 파일을 복사한 뒤 `demo_domain`을 실제 호스트 이름으로 변경합니다. 예시 도메인으로 스택을 만들면 인증서를 발급할 수 없습니다.
+프로젝트 루트에서 실행합니다. 도메인을 사용한다면 예시 파일을 복사하고 `demo_domain`을 실제 호스트 이름으로 변경합니다. 고정 IP로 접속한다면 `demo_domain`을 비워 두거나 예시 파일 복사를 생략합니다.
 
 ```powershell
 Copy-Item infra/aws/terraform.tfvars.example infra/aws/terraform.tfvars
@@ -30,7 +30,7 @@ terraform -chdir=infra/aws apply caife.tfplan
 terraform -chdir=infra/aws output
 ```
 
-DNS 관리 화면에서 `demo_domain`의 A 레코드를 `public_ipv4` 출력값에 연결합니다. 이미 같은 이름으로 AAAA 레코드를 사용 중이라면 이 서버의 IPv4 구성과 맞는지 확인합니다. 인증 기관이 443 포트의 TLS-ALPN 검사를 수행하므로 해당 DNS 레코드는 서버를 직접 가리켜야 합니다.
+도메인을 사용하면 해당 이름의 A 레코드를 `public_ipv4` 출력값에 연결합니다. 기존 AAAA 레코드가 있다면 이 서버의 IPv4 구성과 맞는지 확인합니다. 고정 IP 방식은 DNS 설정 없이 `demo_url`의 IP 주소로 접속합니다. 두 방식 모두 인증 기관이 443 포트에서 TLS-ALPN 검사를 수행합니다.
 
 ## 2. 소스와 데이터 전달
 

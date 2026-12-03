@@ -78,3 +78,17 @@ run "budget_alert" {
     error_message = "An alert email creates a monthly 20 USD cost budget."
   }
 }
+
+run "demo_without_domain" {
+  command = apply
+
+  override_resource {
+    target = aws_eip.web
+    values = { public_ip = "203.0.113.12" }
+  }
+
+  assert {
+    condition     = output.demo_url == "https://203.0.113.12"
+    error_message = "With no domain, the demo URL must use the allocated public IPv4 address."
+  }
+}

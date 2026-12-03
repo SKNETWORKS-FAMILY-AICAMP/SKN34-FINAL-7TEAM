@@ -13,6 +13,10 @@ data "aws_ssm_parameter" "al2023" {
   name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
 }
 
+locals {
+  demo_host = coalesce(var.demo_domain, aws_eip.web.public_ip)
+}
+
 resource "aws_vpc" "demo" {
   cidr_block           = "10.46.0.0/24"
   enable_dns_support   = true
@@ -203,7 +207,7 @@ resource "aws_instance" "demo" {
   }
 
   user_data = templatefile("${path.module}/bootstrap.sh.tftpl", {
-    domain         = var.demo_domain
+    domain         = local.demo_host
     bucket         = aws_s3_bucket.releases.id
     region         = var.aws_region
     volume_id      = aws_ebs_volume.data.id
