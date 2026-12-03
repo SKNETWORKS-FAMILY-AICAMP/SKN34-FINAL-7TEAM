@@ -14,6 +14,12 @@ curl --fail --silent --show-error --location --proto '=https' --proto-redir '=ht
 printf '%s  %s\n' '47737f4236e6d3ccea7291995203f8f018058783b4c3a9469119811a0b5db8c0' "$tmp" | sha256sum --check
 install -D -m 0755 "$tmp" /usr/local/lib/docker/cli-plugins/docker-compose
 
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+  --retry 5 --output "$tmp" \
+  'https://github.com/docker/buildx/releases/download/v0.30.1/buildx-v0.30.1.linux-amd64'
+printf '%s  %s\n' 'c37114fcd034025ec68e224657c8a5a850df472ded3ddcbca75ad3a7ebb9710d' "$tmp" | sha256sum --check
+install -D -m 0755 "$tmp" /usr/local/lib/docker/cli-plugins/docker-buildx
+
 install -d -m 0700 /etc/caife /opt/caife/releases
 cat >/etc/caife/deploy.env <<'CONFIG'
 CAIFE_DOMAIN=${domain}
@@ -34,4 +40,5 @@ RequiresMountsFor=/var/lib/caife
 UNIT
 systemctl daemon-reload
 systemctl enable --now docker
+docker buildx version
 docker compose version

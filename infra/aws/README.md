@@ -30,6 +30,8 @@ terraform -chdir=infra/aws apply caife.tfplan
 terraform -chdir=infra/aws output
 ```
 
+일회성 자동 중지가 필요하면 로컬 `terraform.tfvars`에 `demo_stop_at_kst`를 `YYYY-MM-DDTHH:MM:SS` 형식의 한국 시간 문자열로 입력합니다. 이 예약은 시연용 EC2를 중지합니다. EBS와 고정 IPv4 요금은 중지 후에도 발생합니다.
+
 도메인을 사용하면 해당 이름의 A 레코드를 `public_ipv4` 출력값에 연결합니다. 기존 AAAA 레코드가 있다면 이 서버의 IPv4 구성과 맞는지 확인합니다. 고정 IP 방식은 DNS 설정 없이 `demo_url`의 IP 주소로 접속합니다. 두 방식 모두 인증 기관이 443 포트에서 TLS-ALPN 검사를 수행합니다.
 
 ## 2. 소스와 데이터 전달

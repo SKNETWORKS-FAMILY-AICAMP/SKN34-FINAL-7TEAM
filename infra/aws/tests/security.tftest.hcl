@@ -1,3 +1,7 @@
+variables {
+  demo_stop_at_kst = null
+}
+
 mock_provider "aws" {
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
@@ -90,5 +94,30 @@ run "demo_without_domain" {
   assert {
     condition     = output.demo_url == "https://203.0.113.12"
     error_message = "With no domain, the demo URL must use the allocated public IPv4 address."
+  }
+}
+
+run "demo_scheduled_stop" {
+  command = apply
+
+  variables {
+    demo_domain      = "demo.example.com"
+    demo_stop_at_kst = "2026-12-07T00:00:00"
+  }
+
+  override_resource {
+    target = aws_iam_role.demo_stop[0]
+    values = { arn = "arn:aws:iam::123456789012:role/caife-demo-scheduler-stop" }
+  }
+
+  assert {
+    condition = (
+      aws_scheduler_schedule.demo_stop[0].schedule_expression == "at(2026-12-07T00:00:00)" &&
+      aws_scheduler_schedule.demo_stop[0].schedule_expression_timezone == "Asia/Seoul" &&
+      aws_scheduler_schedule.demo_stop[0].target[0].arn == "arn:aws:scheduler:::aws-sdk:ec2:stopInstances" &&
+      jsondecode(aws_scheduler_schedule.demo_stop[0].target[0].input).InstanceIds[0] == aws_instance.demo.id &&
+      jsondecode(aws_iam_role_policy.demo_stop[0].policy).Statement[0].Resource == aws_instance.demo.arn
+    )
+    error_message = "The one-time stop targets only the demo EC2 instance at the selected Seoul time."
   }
 }
