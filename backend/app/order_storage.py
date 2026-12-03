@@ -1,6 +1,7 @@
 import json
 import os
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -21,8 +22,31 @@ order_numbers = sa.Table(
     "order_numbers", metadata,
     sa.Column("number", sa.BigInteger().with_variant(sa.Integer(), "sqlite"), sa.Identity(), primary_key=True),
     sa.Column("request_id", sa.Text, nullable=False, unique=True),
+    sa.Column("business_date", sa.Text, nullable=True),
+    sa.Column("daily_number", sa.Integer, nullable=True),
     sqlite_autoincrement=True,
 )
+# 영업일마다 손님에게 보여 주는 주문번호(001부터)를 매기는 카운터. 행 하나가 영업일 하나다.
+order_daily_counters = sa.Table(
+    "order_daily_counters", metadata,
+    sa.Column("business_date", sa.Text, primary_key=True),
+    sa.Column("last_number", sa.Integer, nullable=False),
+)
+
+# 매장 시간대와 마감 시각. 마감(기본 21시) 이후 주문은 다음 영업일로 보고 001부터 다시 센다.
+# 한국은 서머타임이 없어 고정 오프셋을 쓴다(슬림 이미지에 시간대 데이터가 없어도 동작).
+BUSINESS_TZ = timezone(timedelta(hours=float(os.environ.get("CAIFE_BUSINESS_UTC_OFFSET", "9"))))
+RESET_HOUR = int(os.environ.get("CAIFE_ORDER_RESET_HOUR", "21"))
+
+
+def now() -> datetime:
+    return datetime.now(BUSINESS_TZ)
+
+
+def business_date(moment: datetime | None = None) -> str:
+    local = (moment or now()).astimezone(BUSINESS_TZ)
+    day = local.date() + timedelta(days=1) if local.hour >= RESET_HOUR else local.date()
+    return day.isoformat()
 
 
 class OrderConflict(Exception):
@@ -84,10 +108,17 @@ def store_order(
 
         result = build_result()
         if payment_status == "simulated":
-            number = connection.execute(
-                order_numbers.insert().values(request_id=request_id).returning(order_numbers.c.number)
+            # 서버 재시작과 상관없이 주문 시각으로 영업일을 정하고, 그 영업일 카운터를 원자적으로 올린다.
+            day = business_date()
+            daily = connection.execute(
+                insert(order_daily_counters).values(business_date=day, last_number=1)
+                .on_conflict_do_update(index_elements=[order_daily_counters.c.business_date],
+                                       set_={"last_number": order_daily_counters.c.last_number + 1})
+                .returning(order_daily_counters.c.last_number)
             ).scalar_one()
-            result["order_number"] = f"{number:03d}"
+            connection.execute(order_numbers.insert().values(request_id=request_id, business_date=day, daily_number=daily))
+            result["order_number"] = f"{daily:03d}"
+            result["business_date"] = day
 
         connection.execute(
             orders.update().where(orders.c.request_id == request_id)

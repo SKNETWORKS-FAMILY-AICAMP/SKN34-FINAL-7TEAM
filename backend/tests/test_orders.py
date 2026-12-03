@@ -121,7 +121,30 @@ class OrderApiTests(unittest.TestCase):
             self.assertEqual(retry.json(), receipt)
             fresh = self.client.post(endpoint, json={**self.order, "request_id": str(uuid4())})
             self.assertEqual(fresh.status_code, 200, fresh.text)
-            self.assertEqual(fresh.json()["order_number"], "008")
+            # 기존 영수증은 그대로 돌려주고, 새 주문은 영업일 기준 번호(001부터)를 받는다.
+            self.assertEqual(fresh.json()["order_number"], "001")
+
+    def test_order_numbers_restart_after_closing_time(self):
+        from datetime import datetime
+        from app import order_storage
+        endpoint = "/api/orders/complete"
+        kst = order_storage.BUSINESS_TZ
+
+        def submit(moment):
+            with patch.object(order_storage, "now", return_value=moment):
+                response = self.client.post(endpoint, json={**self.order, "request_id": str(uuid4())})
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        first = submit(datetime(2026, 12, 3, 20, 59, tzinfo=kst))
+        second = submit(datetime(2026, 12, 3, 20, 59, 59, tzinfo=kst))
+        after_close = submit(datetime(2026, 12, 3, 21, 0, tzinfo=kst))
+        next_morning = submit(datetime(2026, 12, 4, 9, 30, tzinfo=kst))
+        self.assertEqual([r["order_number"] for r in (first, second, after_close, next_morning)], ["001", "002", "001", "002"])
+        self.assertEqual([r["business_date"] for r in (first, after_close, next_morning)], ["2026-12-03", "2026-12-04", "2026-12-04"])
+        with closing(sqlite3.connect(self.db)) as db:
+            rows = db.execute("SELECT business_date, daily_number FROM order_numbers ORDER BY number").fetchall()
+        self.assertEqual(rows, [("2026-12-03", 1), ("2026-12-03", 2), ("2026-12-04", 1), ("2026-12-04", 2)])
 
     def test_changed_retry_is_rejected(self):
         self.assertEqual(self.client.post("/api/orders", json=self.order).status_code, 200)
