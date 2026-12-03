@@ -11,21 +11,12 @@
 
 ## 1. 개발자 소개
 
-<table>
-  <tr>
-    <td align="center">
-      <img src="https://github.com/Genus-Jae.png" alt="송승재 GitHub 프로필" width="100" height="100"/><br>
-      <b>송승재</b><br>
-      <a href="https://github.com/Genus-Jae">
-        <img src="https://img.shields.io/badge/GitHub-Genus--Jae-181717?style=flat&logo=github"/>
-      </a>
-    </td>
-    <td>
-      1인 프로젝트<br>
-      기획 · 데이터 수집/전처리 · ML · LLM 연동 · RAG · 멀티에이전트 평가 · 프론트엔드 · 백엔드 · AWS 배포
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="https://github.com/Genus-Jae.png" alt="송승재 GitHub 프로필" width="100" height="100"/><br>
+  <b>송승재</b><br>
+  <a href="https://github.com/Genus-Jae"><img src="https://img.shields.io/badge/GitHub-Genus--Jae-181717?style=flat&logo=github"/></a><br>
+  기획 · 데이터 · AI · 프론트엔드 · 백엔드 · 배포
+</p>
 
 ## 2. 프로젝트 개요
 
