@@ -11,12 +11,16 @@
 
 ## 1. 개발자 소개
 
-<p align="center">
-  <img src="https://github.com/Genus-Jae.png" alt="송승재 GitHub 프로필" width="100" height="100"/><br>
-  <b>송승재</b><br>
-  <a href="https://github.com/Genus-Jae"><img src="https://img.shields.io/badge/GitHub-Genus--Jae-181717?style=flat&logo=github"/></a><br>
-  기획 · 데이터 · AI · 프론트엔드 · 백엔드 · 배포
-</p>
+<table align="center">
+  <tr>
+    <td align="center" width="260">
+      <img src="https://github.com/Genus-Jae.png" alt="송승재 GitHub 프로필" width="100" height="100"/><br>
+      <b>송승재</b><br>
+      <a href="https://github.com/Genus-Jae"><img src="https://img.shields.io/badge/GitHub-Genus--Jae-181717?style=flat&logo=github"/></a><br>
+      기획 · 데이터 · AI · 프론트엔드 · 백엔드 · 배포
+    </td>
+  </tr>
+</table>
 
 ## 2. 프로젝트 개요
 
